@@ -4,7 +4,7 @@ city = "Surat"           # used when you ask for the weather without naming a pl
 
 [voice]
 engine = "piper"         # piper (fast, British) | kokoro (more natural, much slower) | mac (built-in "Daniel")
-speed = 1.3
+speed = 1.5
 
 [ears]
 wake_threshold = 0.15    # lower = wakes more easily, higher = fewer false wakes

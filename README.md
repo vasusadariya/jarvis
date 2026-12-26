@@ -21,9 +21,13 @@ python -m jarvis
 
 ## Say
 
-- "Hey Jarvis", then your question. After an answer you have 6 seconds to reply without the wake word.
+- He listens all the time. Say "Jarvis" at the start or end of a sentence: "Jarvis, open Notes", "are you there, Jarvis?"
+- After an answer you have 6 seconds to reply without his name.
 - "Hey Jarvis" while he is speaking interrupts him.
 - "Never mind" or "thank you" ends the conversation. "Goodbye" quits.
+- His quick lines are in `banter.toml`. Add your own.
+
+Double-click `start-jarvis.command` to start him. Add it to System Settings > General > Login Items to start him with the Mac.
 
 ## What he can do
 
@@ -47,11 +51,13 @@ He saves only what you ask him to, in `data/memory.db` on your Mac, which git ig
 
 ## Privacy
 
+While he listens, speech is transcribed on the Mac. Sentences that are not for him are dropped at once: not shown, saved or sent. To go back to the wake word only, put `always_listen = false` under `[ears]` in `config.toml`.
+
 Google uses free-tier Gemini content to improve its products. Do not tell him passwords or private information. API keys live in `.env`, which git ignores.
 
 ## Files
 
-`ears.py` mic, wake word, speech-to-text | `brain.py` LLMs and fallback | `voice.py` text-to-speech | `tools.py` Mac actions | `memory.py` saved notes | `app.py` conversation loop
+`ears.py` mic, wake word, speech-to-text | `banter.py` quick lines | `brain.py` LLMs and fallback | `voice.py` text-to-speech | `tools.py` Mac actions | `memory.py` saved notes | `app.py` conversation loop
 
 Tests: `pip install pytest && python -m pytest`
 

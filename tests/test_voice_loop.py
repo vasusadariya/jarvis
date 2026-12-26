@@ -5,9 +5,10 @@ import numpy as np
 import pytest
 
 from jarvis.app import App
+from jarvis.banter import Banter
 from jarvis.config import MODELS, load
 from jarvis.ears import FRAME, RATE, Listener, Transcriber, WakeWord
-from jarvis.voice import NeuralVoice
+from jarvis.voice import NeuralVoice, sentences
 
 pytestmark = pytest.mark.skipif(not (MODELS / "hey_jarvis_v0.1.onnx").exists(), reason="models not downloaded")
 
@@ -84,9 +85,9 @@ def parts():
     return WakeWord(0.5), Listener(0.8), Transcriber("base.en")
 
 
-def run(mic, parts, voice, brain):
+def run(mic, parts, voice, brain, banter=None):
     wake, listener, stt = parts
-    app = App(load(), mic, wake, listener, stt, voice, brain, chime=lambda: None)
+    app = App(load(), mic, wake, listener, stt, voice, brain, banter or Banter("sir"), chime=lambda: None)
     try:
         app.run()
     except Done:
@@ -112,7 +113,7 @@ def test_interrupt(speech, parts):
     voice = SilentVoice(lambda t: mic.inject(cut) if "long story" in t else None)
     run(mic, parts, voice, FakeBrain("This is a long story. It never ends."))
     assert voice.stopped
-    assert voice.said[-1] == "Goodbye, sir."
+    assert voice.said[-1] in {s for t in Banter("sir")._data["goodbye"]["say"] for s in sentences([t.replace("{address}", "sir")])}
     assert "It never ends." not in voice.said
 
 
@@ -121,3 +122,42 @@ def test_two_recordings_keep_their_first_word(speech, parts):
     _, listener, stt = parts
     for q in ("What is the capital of France?", "How is the weather today?"):
         assert stt.text(listener.record(FakeMic(speech(q)), 6)).lower().startswith(q.lower()[:12])
+
+
+class Named(Banter):
+    """Says which set of lines was used, so the test need not know the lines."""
+
+    def special(self, name):
+        return f"<{name}>"
+
+    def reply(self, text):
+        return "<line>" if super().reply(text) else None
+
+
+@pytest.mark.parametrize("said", ["Wake up, Jarvis.", "Are you there, Jarvis?", "Jarvis, how are you?", "Good evening, Jarvis."])
+def test_live_lines_without_hey(speech, parts, said):
+    voice, brain = SilentVoice(), FakeBrain("no")
+    run(FakeMic(speech(said)), parts, voice, brain, Named("sir"))
+    assert "<line>" in voice.said and brain.asked == []
+
+
+def test_request_with_name_in_one_breath(speech, parts):
+    for said in ("Jarvis, what is the capital of France?", "What is the capital of France, Jarvis?"):
+        brain = FakeBrain("Paris.")
+        run(FakeMic(speech(said)), parts, SilentVoice(), brain, Named("sir"))
+        assert len(brain.asked) == 1 and "capital of france" in brain.asked[0].lower(), said
+        assert "jarvis" not in brain.asked[0].lower()
+
+
+def test_name_alone_gets_a_reply(speech, parts):
+    voice = SilentVoice()
+    run(FakeMic(speech("Jarvis?")), parts, voice, FakeBrain("no"), Named("sir"))
+    assert "<called>" in voice.said
+
+
+def test_long_background_talk_is_ignored_and_he_still_wakes(speech, parts, capsys):
+    voice, brain = SilentVoice(), FakeBrain("no")
+    talk = ["The match starts at seven.", "We should order some food tonight.", "I finished the report yesterday."] * 3
+    run(FakeMic(speech(*talk, "Are you there, Jarvis?", gap=1.2)), parts, voice, brain, Named("sir"))
+    assert voice.said.count("<line>") == 1 and brain.asked == []
+    assert "report" not in capsys.readouterr().out  # overheard talk is never shown

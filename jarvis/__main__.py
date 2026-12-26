@@ -30,8 +30,10 @@ def memory_command(erase):
 
 
 def text_mode(cfg):
-    from .app import command, safe_reply
-    brain = build_brain(cfg)
+    from .app import closing_line, command, safe_reply
+    from .banter import Banter
+    from .ears import addressed
+    brain, banter = build_brain(cfg), Banter(cfg["you"]["address"])
     print("Type to Jarvis. Say 'goodbye' to leave.")
     while True:
         try:
@@ -40,8 +42,18 @@ def text_mode(cfg):
             return
         if not q:
             continue
-        if command(q) == "quit":
+        q = addressed(q)[1] or q
+        cmd = command(q)
+        if cmd == "quit":
+            print("Jarvis:", banter.special("goodbye"))
             return
+        line = None if brain.tools.pending else banter.reply(q)
+        if cmd == "sleep":
+            brain.tools.cancel()
+            line = banter.special(closing_line(q))
+        if line:
+            print("Jarvis:", line)
+            continue
         print("Jarvis: ", end="", flush=True)
         parts = []
         for p in safe_reply(brain, q):
@@ -137,6 +149,7 @@ def main():
             return "Speech models are missing. Run: python -m jarvis.download"
         print("Waking up...")
         from .app import App
+        from .banter import Banter
         from .ears import Listener, Mic, Transcriber, WakeWord
         from .voice import make_voice
         e = cfg["ears"]
@@ -144,7 +157,7 @@ def main():
         stt, voice = Transcriber(e["whisper"]), make_voice(cfg["voice"])
         mic = Mic(e.get("microphone"))
         try:
-            App(cfg, mic, wake, listener, stt, voice, build_brain(cfg)).run()
+            App(cfg, mic, wake, listener, stt, voice, build_brain(cfg), Banter(cfg["you"]["address"])).run()
         finally:
             mic.close()
     except KeyboardInterrupt:

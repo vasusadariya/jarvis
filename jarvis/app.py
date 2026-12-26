@@ -5,8 +5,10 @@ import sys
 import time
 
 from .brain import BrainError
-from .ears import wait_quiet
+from .ears import RATE, addressed, clean, wait_quiet
 from .voice import Speech
+
+LONGEST_CALL = 15 * RATE  # longer speech is a conversation or a video, not a request
 
 SLEEP = re.compile(r"(?:stop|cancel|never ?mind|forget it|go to sleep|that(?:'s| is| will be|'ll be) all|"
                    r"(?:no,? )?thank(?: you|s))(?:,? jarvis)?", re.I)
@@ -16,6 +18,11 @@ QUIT = re.compile(r"(?:good ?bye|shut ?down|power off)(?:,? jarvis)?", re.I)
 def command(text):
     t = text.strip().rstrip(".!?").strip()
     return "quit" if QUIT.fullmatch(t) else "sleep" if SLEEP.fullmatch(t) else None
+
+
+def closing_line(text):
+    """Which set of lines ends the chat: a thank you deserves a different one."""
+    return "thanks" if "thank" in text.lower() else "dismiss"
 
 
 def chime():
@@ -32,11 +39,12 @@ def safe_reply(brain, text):
 
 
 class App:
-    def __init__(self, cfg, mic, wake, listener, stt, voice, brain, chime=chime):
+    def __init__(self, cfg, mic, wake, listener, stt, voice, brain, banter, chime=chime):
         self.ears = cfg["ears"]
         self.address = cfg["you"]["address"]
         self.mic, self.wake, self.listener, self.stt = mic, wake, listener, stt
         self.voice, self.brain, self.chime = voice, brain, chime
+        self.banter = banter
 
     def waiting(self):
         """True when Jarvis has asked a yes or no question."""
@@ -71,50 +79,78 @@ class App:
             print(f"  [{getattr(self.brain, 'last', 'model')} began answering after {first[0]:.1f}s]")
         return interrupted
 
-    def conversation(self):
-        """From the wake word until silence. Returns False to quit."""
-        self.chime()
-        wait, retried = 6, False
+    def wait_for_call(self):
+        """Listen until someone talks to Jarvis. Returns what they said, "" if it was only his name.
+        Speech that is not for him is dropped here: never printed, saved or sent anywhere."""
+        self.wake.reset()
+        if not self.ears.get("always_listen", True):
+            while not self.wake.heard(self.mic.read()):
+                pass
+            self.chime()
+            return ""
         while True:
+            audio, woke = self.listener.overhear(self.mic, self.wake, self.chime)
+            if audio is None:
+                return ""
+            if not woke and len(audio) > LONGEST_CALL:
+                continue
+            raw = self.stt.raw(audio)
+            for_him, text = addressed(raw)
+            if for_him:
+                return text
+            if woke:
+                text = clean(raw)
+                # A few odd words are most likely "Hey Jarvis" itself, misheard.
+                return text if len(text.split()) > 3 else ""
+
+    def hear(self, wait):
+        """The next sentence, or None after `wait` seconds of silence."""
+        for _ in range(2):
             audio = self.listener.record(self.mic, wait)
             if audio is None:
-                print("  [no question heard]")
-                return True
+                return None
             text = self.stt.text(audio)
-            if not text:
-                print("  [only noise heard]")
-                if retried:
-                    return True
-                retried = True
-                continue
-            retried = False
+            if text:
+                return text
+            print("  [only noise heard]")
+        return None
+
+    def conversation(self, text):
+        """From being called until silence. Returns False to quit."""
+        if not text:
+            text = self.hear(1.5)
+            if text is None:
+                self.say([self.banter.special("called")])
+                wait_quiet(self.mic)
+                text = self.hear(6)
+        while text is not None:
             print(f"You:    {text}")
             cmd = command(text)
             if cmd == "quit":
-                self.say([f"Goodbye, {self.address}."])
+                self.say([self.banter.special("goodbye")])
                 return False
             if cmd == "sleep":
                 if self.waiting():
                     self.brain.tools.cancel()
-                self.say(["Very good."])
+                self.say([self.banter.special(closing_line(text))])
                 return True
-            if self.answer(text):
+            line = None if self.waiting() else self.banter.reply(text)
+            interrupted = self.say([line])[1] if line else self.answer(text)
+            if interrupted:
                 self.chime()
-                wait = 6
+                text = self.hear(6)
                 continue
             wait_quiet(self.mic)
             if not self.ears["follow_up"] and not self.waiting():
                 return True
-            wait = 8 if self.waiting() else self.ears["follow_up"]
+            text = self.hear(8 if self.waiting() else self.ears["follow_up"])
+        return True
 
     def run(self):
-        self.say([f"All systems online, {self.address}."])
+        self.say([self.banter.special("startup")])
         wait_quiet(self.mic)
         while True:
-            print('\n(waiting for "Hey Jarvis")')
-            self.wake.reset()
-            while not self.wake.heard(self.mic.read()):
-                pass
-            if not self.conversation():
+            print("\n(listening: say \"Jarvis\" and anything you like)")
+            if not self.conversation(self.wait_for_call()):
                 return
             wait_quiet(self.mic)
