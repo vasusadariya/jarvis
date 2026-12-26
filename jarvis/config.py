@@ -6,6 +6,7 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent.parent
 MODELS = ROOT / "models"
+MEMORY = ROOT / "data" / "memory.db"
 
 
 def load() -> dict:

@@ -6,6 +6,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from jarvis.brain import Brain, BrainError
+from jarvis.memory import Memory
+from jarvis.tools import Toolbox
 
 
 @pytest.fixture
@@ -42,6 +44,12 @@ def server():
                          **({"extra_content": {"google": {"thought_signature": "S"}}} if i == 0 else {})}]}}]}
                     self.wfile.write(f"data: {json.dumps(d)}\n\n".encode())
                 self.wfile.write(b"data: [DONE]\n\n")
+                return
+            if m == "closer" and body["messages"][-1]["role"] == "user":
+                d = {"id": "1", "object": "chat.completion.chunk", "created": 0, "model": "m", "choices": [
+                    {"index": 0, "finish_reason": None, "delta": {"tool_calls": [{"index": 0, "id": "a", "function": {
+                        "name": "close_app", "arguments": '{"name": "chrome"}'}}]}}]}
+                self.wfile.write(f"data: {json.dumps(d)}\n\ndata: [DONE]\n\n".encode())
                 return
             for w in ([] if body["model"] == "empty" else ["Paris, ", "sir."]):
                 d = {"id": "1", "object": "chat.completion.chunk", "created": 0, "model": "m",
@@ -92,10 +100,9 @@ def test_errors_are_speakable(server):
         list(Brain([down], log=lambda s: None).reply("x"))
 
 
-class Tools:
-    specs = [{"type": "function", "function": {"name": "open_app", "parameters": {"type": "object", "properties": {}}}}]
-
+class Tools(Toolbox):
     def __init__(self):
+        super().__init__()
         self.calls = []
 
     def call(self, name, args):
@@ -121,3 +128,35 @@ def test_rejected_tool_messages_are_resent_as_text(server):
     assert "".join(Brain(models("picky"), log=lambda s: None, tools=t).reply("open x")) == "Paris, sir."
     assert len(t.calls) == 2  # the tools ran once each
     assert "already run" in seen[-1]["messages"][-1]["content"]
+
+
+@pytest.mark.parametrize("answer,closed,says", [("Yes, please.", 1, "is closed"), ("No, leave it.", 0, "left everything"),
+                                                ("What is the capital of France?", 0, "Shall I")])
+def test_closing_waits_for_a_yes(server, monkeypatch, answer, closed, says):
+    from jarvis import tools
+    done = []
+    monkeypatch.setattr(tools, "running_apps", lambda: {"Google Chrome": "/Applications/Google Chrome.app"})
+    monkeypatch.setattr(tools, "own_app", lambda: {"Terminal"})
+    monkeypatch.setattr(tools, "quit_app", lambda n, b: done.append(n) or f"{n} is closed.")
+    models, seen = server
+    b = Brain(models("closer"), log=lambda s: None, tools=Toolbox())
+    assert "".join(b.reply("close chrome")) == "Shall I close Google Chrome, sir?"
+    assert done == []
+    assert says in "".join(b.reply(answer))
+    assert len(done) == closed
+
+
+def test_only_matching_notes_are_sent_and_forgetting_clears_the_chat(server, tmp_path):
+    models, seen = server
+    m = Memory(tmp_path / "m.db")
+    m.add("The user's project review is on Friday 1 January 2027.")
+    m.add("The user's favourite food is dosa.")
+    b = Brain(models("good"), log=lambda s: None, tools=Toolbox(memory=m))
+    list(b.reply("When is my review?"))
+    system = seen[-1]["messages"][0]["content"]
+    assert "1 January 2027" in system and "dosa" not in system
+    b.remember("When is my review?", "Friday, sir.")
+    assert b.tools.call("forget", '{"number": 1}').startswith("waiting")
+    b.tools.pending and list(b.reply("Yes."))
+    b.remember("Yes.", "Forgotten.")
+    assert b.history == [] and [f[1] for f in m.all()] == ["The user's favourite food is dosa."]

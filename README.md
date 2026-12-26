@@ -28,16 +28,22 @@ python -m jarvis
 ## What he can do
 
 - Open apps: "open Chrome"
+- Close apps: "close Notes", "close everything except Chrome". He asks first for browsers, editors, terminals and call apps, never force-quits, and will not close the terminal he runs in.
+- Remember: "remember that my review is on Friday", "when is my review?", "forget that", "what do you know about me?"
 - Open websites and searches: "open github.com", "search YouTube for lo-fi music"
 - Volume: "volume to 30", "louder", "mute"
 - Battery: "how much battery is left?"
 - Weather: "will it rain tomorrow?" (home city is set in `config.toml`)
 
-He cannot delete files, send messages or run terminal commands.
+He cannot delete your files, send messages or run terminal commands.
 
 ## Settings
 
 Everything is in `config.toml`: voice, wake sensitivity, and the list of LLMs tried in order. Any OpenAI-compatible API works as a new `[[brain.models]]` entry. After changing `voice.engine` or `ears.whisper`, run `python -m jarvis.download` again.
+
+## Memory
+
+He saves only what you ask him to, in `data/memory.db` on your Mac, which git ignores. `python -m jarvis --memory` lists it and `python -m jarvis --forget-all` erases it. Notes that share words with your question, or that he looks up, are sent to the LLM with it.
 
 ## Privacy
 
@@ -45,7 +51,7 @@ Google uses free-tier Gemini content to improve its products. Do not tell him pa
 
 ## Files
 
-`ears.py` mic, wake word, speech-to-text | `brain.py` LLMs and fallback | `voice.py` text-to-speech | `tools.py` Mac actions | `app.py` conversation loop
+`ears.py` mic, wake word, speech-to-text | `brain.py` LLMs and fallback | `voice.py` text-to-speech | `tools.py` Mac actions | `memory.py` saved notes | `app.py` conversation loop
 
 Tests: `pip install pytest && python -m pytest`
 

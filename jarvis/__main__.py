@@ -1,6 +1,8 @@
 """python -m jarvis            talk to Jarvis
 python -m jarvis --text     type instead of talking
-python -m jarvis --check    test keys, models, mic and voice"""
+python -m jarvis --check    test keys, models, mic and voice
+python -m jarvis --memory   show everything Jarvis has saved
+python -m jarvis --forget-all   delete all of it"""
 import argparse
 import sys
 
@@ -9,9 +11,22 @@ from . import config
 
 def build_brain(cfg):
     from .brain import Brain
+    from .memory import Memory
     from .tools import Toolbox
     return Brain(config.usable_models(cfg), cfg["you"]["address"], cfg["brain"]["max_turns"],
-                 tools=Toolbox(cfg["you"].get("city", "")))
+                 tools=Toolbox(cfg["you"].get("city", ""), Memory(config.MEMORY), cfg["you"]["address"]))
+
+
+def memory_command(erase):
+    from .memory import Memory, show
+    m = Memory(config.MEMORY)
+    print(show(m.all()) or "Nothing is saved.")
+    if erase and m.all():
+        if input("Delete all of this for good? Type yes: ").strip().lower() == "yes":
+            m.clear()
+            print("Deleted.")
+        else:
+            print("Nothing was deleted.")
 
 
 def text_mode(cfg):
@@ -105,11 +120,15 @@ def main():
     g = p.add_mutually_exclusive_group()
     g.add_argument("--text", action="store_true")
     g.add_argument("--check", action="store_true")
+    g.add_argument("--memory", action="store_true")
+    g.add_argument("--forget-all", action="store_true")
     a = p.parse_args()
     cfg = config.load()
     try:
         if a.check:
             return check(cfg)
+        if a.memory or a.forget_all:
+            return memory_command(a.forget_all)
         if a.text:
             return text_mode(cfg)
         if not config.usable_models(cfg):

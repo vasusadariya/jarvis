@@ -52,3 +52,101 @@ def test_weather(monkeypatch):
     monkeypatch.setattr(tools, "get_json", fake)
     out = Toolbox("Surat").call("get_weather", "{}")
     assert "Surat" in out and "clear sky" in out and "27.1 C" in out and "light rain" in out
+
+
+PS = """/sbin/launchd
+/System/Applications/Notes.app/Contents/MacOS/Notes
+/Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+/Applications/Google Chrome.app/Contents/Frameworks/X.framework/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper
+/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app/Contents/MacOS/Safari
+/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder
+/Applications/Tray.app/Contents/MacOS/Tray
+/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"""
+
+
+@pytest.fixture
+def mac(monkeypatch):
+    """A pretend Mac: ps lists the apps above, and quitting removes one unless it is stubborn."""
+    state = {"ps": PS.splitlines(), "quit": [], "stubborn": set(), "error": None}
+
+    def run(*a, timeout=10):
+        if a[0] == "ps":
+            return "\n".join(state["ps"]) if "-axww" in a else "1 /sbin/launchd"
+        if state["error"]:
+            raise tools.ToolError(state["error"])
+        state["quit"].append(a[-1])
+        if a[-1] not in state["stubborn"]:
+            state["ps"] = [x for x in state["ps"] if not x.startswith(a[-1] + "/")]
+        return ""
+    monkeypatch.setattr(tools, "run", run)
+    monkeypatch.setattr(tools.time, "sleep", lambda s: None)
+    monkeypatch.setattr(tools, "installed_apps", lambda: APPS)
+    monkeypatch.setattr(tools, "has_window", lambda b: "Tray" not in b)
+    monkeypatch.setenv("TERM_PROGRAM", "Apple_Terminal")
+    return state
+
+
+def test_running_apps(mac):
+    assert sorted(tools.running_apps()) == ["Google Chrome", "Notes", "Safari", "Terminal", "Tray"]
+
+
+def test_simple_app_closes_at_once(mac):
+    assert Toolbox().call("close_app", '{"name": "notes"}') == "Notes is closed."
+    assert mac["quit"] == ["/System/Applications/Notes.app"]
+
+
+def test_browser_needs_yes(mac):
+    t = Toolbox()
+    t.call("close_app", '{"name": "chrome"}')
+    assert mac["quit"] == [] and t.question() == "Shall I close Google Chrome, sir?"
+    assert t.confirm("Yes, please.") == "Google Chrome is closed."
+    assert t.pending == []
+
+
+@pytest.mark.parametrize("said", ["No.", "no thanks", "don't", "What time is it?", "yes but not chrome", "yesterday"])
+def test_anything_else_closes_nothing(mac, said):
+    t = Toolbox()
+    t.call("close_app", '{"name": "chrome"}')
+    t.confirm(said)
+    assert mac["quit"] == [] and t.pending == []
+
+
+def test_old_question_expires(mac):
+    t = Toolbox()
+    t.call("close_app", '{"name": "chrome"}')
+    t._asked -= 60
+    assert t.confirm("yes") is None and mac["quit"] == []
+
+
+def test_never_closes_its_own_terminal(mac):
+    assert "shut you down" in Toolbox().call("close_app", '{"name": "terminal"}')
+
+
+def test_close_everything_except(mac):
+    t = Toolbox()
+    t.call("close_all_apps", '{"keep": ["chrome"]}')
+    assert t.question() == "Shall I close Notes and Safari, sir?"
+    assert t.confirm("yes") == "All closed."
+    assert sorted(tools.running_apps()) == ["Google Chrome", "Terminal", "Tray"]
+
+
+def test_unknown_app_to_keep_stops_everything(mac):
+    t = Toolbox()
+    assert t.call("close_all_apps", '{"keep": ["blorptron"]}').startswith("error") and not t.pending
+
+
+def test_not_open_save_dialog_and_permission(mac):
+    assert "is not open" in Toolbox().call("close_app", '{"name": "spotify"}')
+    mac["stubborn"].add("/System/Applications/Notes.app")
+    assert "still open" in Toolbox().call("close_app", '{"name": "notes"}')
+    mac["error"] = "Not authorized to send Apple events to Notes. (-1743)"
+    assert "Automation" in Toolbox().call("close_app", '{"name": "notes"}')
+
+
+def test_has_window(tmp_path):
+    import plistlib
+    for name, info, want in (("A", {}, True), ("B", {"LSUIElement": True}, False), ("C", {"LSUIElement": "1"}, False)):
+        d = tmp_path / f"{name}.app" / "Contents"
+        d.mkdir(parents=True)
+        (d / "Info.plist").write_bytes(plistlib.dumps(info))
+        assert tools.has_window(d.parent) is want

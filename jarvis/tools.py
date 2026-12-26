@@ -1,16 +1,35 @@
-"""What Jarvis can do on the Mac. Everything here is harmless if triggered by a misheard sentence."""
+"""What Jarvis can do on the Mac.
+
+Anything that could cost the user something is not run straight away. It is queued in Toolbox.pending,
+and only a spoken yes, checked by code and not by the model, runs it."""
 import difflib
 import json
+import os
+import plistlib
 import re
 import subprocess
+import time
 from pathlib import Path
 from urllib.parse import quote_plus, urlparse
 
 import requests
 
+from .memory import SECRET, show
+
 APP_DIRS = [Path("/Applications"), Path("/Applications/Utilities"), Path("/System/Applications"),
             Path("/System/Applications/Utilities"), Path.home() / "Applications"]
 EXTRA_APPS = {"Safari", "Finder"}  # not always listed in the folders above
+# Closing these can end a call, a download or running work, so ask first.
+ASK_FIRST = re.compile(r"chrome|safari|firefox|brave|\barc\b|edge|opera|vivaldi|\bdia\b|comet|terminal|iterm|warp|ghostty|kitty|"
+                       r"alacritty|visual studio|vscode|cursor|xcode|android studio|intellij|pycharm|webstorm|windsurf|\bzed\b|"
+                       r"zoom|teams|facetime|discord|slack|webex|skype|whatsapp|telegram|docker|postgres|obs|quicktime|"
+                       r"claude|chatgpt|utm|parallels|vmware|word|excel|powerpoint|photoshop|premiere|final cut|davinci", re.I)
+TERMINALS = {"Apple_Terminal": "Terminal", "iTerm.app": "iTerm", "vscode": "Visual Studio Code",
+             "WarpTerminal": "Warp", "ghostty": "Ghostty"}
+YES = re.compile(r"(?:yes|yeah|yep|yup|sure|okay|ok|go ahead|do it|please do|confirm(?:ed)?|absolutely|of course|"
+                 r"(?:please )?(?:close|quit|forget) (?:it|them|that|all|everything))"
+                 r"(?:[ ,.]+(?:yes|please|sir|jarvis|do it|go ahead|sure|(?:close|quit|forget) (?:it|them|that|all)))*", re.I)
+NO = re.compile(r"(?:no|nope|nah|don't|do not|leave|keep|not now|wait|cancel)\b.*", re.I)
 WEATHER = {0: "clear sky", 1: "mostly clear", 2: "partly cloudy", 3: "overcast", 45: "fog", 48: "freezing fog",
            51: "light drizzle", 53: "drizzle", 55: "heavy drizzle", 56: "freezing drizzle", 57: "freezing drizzle",
            61: "light rain", 63: "rain", 65: "heavy rain", 66: "freezing rain", 67: "freezing rain",
@@ -23,9 +42,9 @@ class ToolError(Exception):
     """The message is given to the model so it can explain or try again."""
 
 
-def run(*args):
+def run(*args, timeout=10):
     try:
-        p = subprocess.run(args, capture_output=True, text=True, timeout=10)
+        p = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
     except FileNotFoundError:
         raise ToolError("this only works on a Mac") from None
     except subprocess.TimeoutExpired:
@@ -62,6 +81,71 @@ def open_app(name):
         raise ToolError(f"no installed app matches '{name}'. Similar: {', '.join(near) or 'none'}")
     run("open", "-a", app)
     return f"opened {app}"
+
+
+def bundle_of(executable):
+    """'/Applications/Notes.app/Contents/MacOS/Notes' -> '/Applications/Notes.app'. None for helpers and system parts."""
+    head, dot, rest = executable.partition(".app/")
+    if dot and "/Applications/" in head and rest.startswith("Contents/MacOS/") and ".app/" not in rest:
+        return head + ".app"
+    return None
+
+
+def has_window(bundle):
+    """False for menu bar and background apps, which 'close everything' should leave alone."""
+    try:
+        with open(Path(bundle) / "Contents/Info.plist", "rb") as f:
+            info = plistlib.load(f)
+    except (OSError, plistlib.InvalidFileException, ValueError):
+        return False
+    return not any(str(info.get(k, "0")).lower() in ("1", "true", "yes") for k in ("LSUIElement", "LSBackgroundOnly"))
+
+
+def running_apps():
+    """{app name: bundle path} of open apps."""
+    found = {}
+    for line in run("ps", "-axww", "-o", "comm=").splitlines():
+        b = bundle_of(line.strip())
+        if b:
+            found[Path(b).stem] = b
+    return found
+
+
+def own_app():
+    """The terminal app Jarvis runs in. Closing it would close Jarvis."""
+    names, pid = {TERMINALS.get(os.environ.get("TERM_PROGRAM", ""))}, os.getppid()
+    for _ in range(15):
+        if pid <= 1:
+            break
+        try:
+            parent, _, exe = run("ps", "-ww", "-o", "ppid=,comm=", "-p", str(pid)).partition(" ")
+            b = bundle_of(exe.strip())
+            pid = int(parent)
+        except (ToolError, ValueError):
+            break
+        if b:
+            names.add(Path(b).stem)
+    return names - {None}
+
+
+def quit_app(name, bundle):
+    """Ask an app to quit, like Cmd+Q. It can still offer to save. Never forces."""
+    try:
+        run("osascript", "-e", "on run argv", "-e", "tell application (item 1 of argv) to quit", "-e", "end run", bundle,
+            timeout=6)
+    except ToolError as e:
+        if "-1743" in str(e) or "not auth" in str(e).lower():
+            return (f"macOS will not let me close {name} yet. Please allow it in System Settings, "
+                    "Privacy and Security, Automation.")
+    for _ in range(12):
+        if name not in running_apps():
+            return f"{name} is closed."
+        time.sleep(0.25)
+    return f"{name} is still open. It may be asking you to save something, or to give me permission."
+
+
+def join(items):
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
 
 
 def open_website(url):
@@ -148,12 +232,20 @@ def text(description, **extra):
 
 
 class Toolbox:
-    def __init__(self, home_city=""):
+    def __init__(self, home_city="", memory=None, address="sir"):
+        self.memory, self.address = memory, address
+        self.pending = []  # (what to ask, function to run on yes)
+        self._asked = 0.0
+        self.forgot = False  # set when a fact was deleted, so the brain drops it from the chat too
         self._tools = {"open_app": open_app, "open_website": open_website, "search_in_browser": search_in_browser,
+                       "close_app": self.close_app, "close_all_apps": self.close_all_apps,
                        "set_volume": set_volume, "get_battery": get_battery,
                        "get_weather": lambda city=None: get_weather(city, home_city)}
         self.specs = [
             spec("open_app", "Open an application on the user's Mac.", ["name"], name=text("App name, e.g. Google Chrome")),
+            spec("close_app", "Close (quit) one application. Call once per app.", ["name"], name=text("App name")),
+            spec("close_all_apps", "Close every open application, optionally keeping some.",
+                 keep={"type": "array", "items": {"type": "string"}, "description": "Apps to leave open"}),
             spec("open_website", "Open a website in the browser.", ["url"], url=text("e.g. github.com")),
             spec("search_in_browser", "Show search results in the browser. You will not see them yourself.", ["query"],
                  query=text("What to search for"), site=text("Default google", enum=["google", "youtube"])),
@@ -163,6 +255,114 @@ class Toolbox:
             spec("get_weather", "Current weather and a three day forecast.",
                  city=text("Leave out for the user's home city")),
         ]
+        if memory:
+            self._tools.update(remember=self.remember, recall=self.recall, forget=self.forget)
+            self.specs += [
+                spec("remember", "Save a fact permanently. Only when the user explicitly asks you to remember, save or note "
+                     "something.", ["fact"], fact=text("One full sentence that makes sense months later, with relative dates "
+                     "turned into real ones, e.g. 'The user's project review is on Friday 1 January 2027.'"),
+                     replaces={"type": "integer", "description": "Number of the saved note this corrects, if any"}),
+                spec("recall", "Look up saved notes about the user. Use it before saying you do not know something personal.",
+                     query=text("Keywords and synonyms. Leave out to list everything")),
+                spec("forget", "Delete one saved note. Find its number with recall first.", ["number"],
+                     number={"type": "integer", "description": "The note's number"}),
+            ]
+
+    # --- actions that need a yes ---
+
+    def ask(self, what, action):
+        self.pending.append((what, action))
+        self._asked = time.time()
+        return f"waiting for the user to confirm: {what}"
+
+    def question(self):
+        return f"Shall I {join([w for w, _ in self.pending])}, {self.address}?"
+
+    def cancel(self):
+        self.pending = []
+
+    def confirm(self, said):
+        """Handle the reply to question(). Returns what to say, or None if it was not a yes or no."""
+        todo, self.pending = self.pending, []
+        if not todo or time.time() - self._asked > 45:
+            return None
+        said = said.strip().rstrip(".!?").strip().replace("\u2019", "'")
+        if YES.fullmatch(said):
+            done = []
+            for _, action in todo:
+                try:
+                    done.append(action())
+                except ToolError as e:
+                    done.append(f"That did not work: {e}.")
+            return " ".join(done)
+        return f"Very well, {self.address}. I have left everything as it was." if NO.fullmatch(said) else None
+
+    # --- closing apps ---
+
+    def close_app(self, name):
+        apps = running_apps()
+        app = find_app(name, apps)
+        if not app:
+            raise ToolError(f"'{name}' is not open. Open apps: {', '.join(sorted(apps)) or 'none'}")
+        if app in own_app():
+            raise ToolError(f"{app} is the app you are running in, so closing it would shut you down")
+        if ASK_FIRST.search(app):
+            return self.ask(f"close {app}", lambda: quit_app(app, apps[app]))
+        return quit_app(app, apps[app])
+
+    def close_all_apps(self, keep=()):
+        apps = running_apps()
+        stay = own_app()
+        for k in [keep] if isinstance(keep, str) else keep or ():
+            match = find_app(k, apps)
+            if match:
+                stay.add(match)
+            elif not find_app(k, installed_apps()):
+                raise ToolError(f"I do not know which app '{k}' is, so nothing was closed. Ask the user")
+        names = sorted(n for n, b in apps.items() if n not in stay and has_window(b))
+        if not names:
+            return "there is nothing else open to close"
+
+        def close():
+            results = [quit_app(n, apps[n]) for n in names]
+            left = [r for r in results if not r.endswith("is closed.")]
+            return " ".join(left) or "All closed."
+        return self.ask(f"close {join(names)}", close)
+
+    # --- memory ---
+
+    def notes_for(self, question):
+        """Saved notes that share words with the question. Only these leave the Mac with it."""
+        return show(self.memory.search(question)) if self.memory else ""
+
+    def remember(self, fact, replaces=None):
+        if not fact.strip():
+            raise ToolError("there is nothing to save")
+        if SECRET.search(fact):
+            raise ToolError("not saved. Passwords, PINs, keys and card numbers are never stored")
+        if replaces is not None and not self.memory.get(replaces):
+            raise ToolError(f"there is no note number {replaces}")
+        return f"saved: {fact}" if self.memory.add(fact, replaces) else "that was already saved"
+
+    def recall(self, query=""):
+        facts = self.memory.all()
+        if not facts:
+            return "nothing is saved yet"
+        hits = self.memory.search(query, 10) if query.strip() else facts[-40:]
+        if hits:
+            return show(hits)
+        return "no note matches those words. The latest notes are:\n" + show(facts[-15:])
+
+    def forget(self, number):
+        note = self.memory.get(number)
+        if not note:
+            raise ToolError(f"there is no note number {number}. Use recall to find it")
+
+        def delete():
+            self.memory.delete(number)
+            self.forgot = True
+            return "Forgotten."
+        return self.ask(f"forget this note: {note[1].rstrip('.')}", delete)
 
     def call(self, name, arguments):
         """Run a tool. Always returns text, never raises."""

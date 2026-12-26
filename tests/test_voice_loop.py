@@ -55,7 +55,7 @@ class SilentVoice:
 
 class FakeBrain:
     def __init__(self, answer):
-        self.answer, self.asked, self.memory = answer, [], []
+        self.answer, self.asked, self.memory, self.tools = answer, [], [], None
 
     def reply(self, text):
         self.asked.append(text)

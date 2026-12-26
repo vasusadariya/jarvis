@@ -8,7 +8,7 @@ from .brain import BrainError
 from .ears import wait_quiet
 from .voice import Speech
 
-SLEEP = re.compile(r"(?:stop|cancel|never ?mind|go to sleep|that(?:'s| is| will be|'ll be) all|"
+SLEEP = re.compile(r"(?:stop|cancel|never ?mind|forget it|go to sleep|that(?:'s| is| will be|'ll be) all|"
                    r"(?:no,? )?thank(?: you|s))(?:,? jarvis)?", re.I)
 QUIT = re.compile(r"(?:good ?bye|shut ?down|power off)(?:,? jarvis)?", re.I)
 
@@ -37,6 +37,10 @@ class App:
         self.address = cfg["you"]["address"]
         self.mic, self.wake, self.listener, self.stt = mic, wake, listener, stt
         self.voice, self.brain, self.chime = voice, brain, chime
+
+    def waiting(self):
+        """True when Jarvis has asked a yes or no question."""
+        return bool(self.brain.tools and self.brain.tools.pending)
 
     def say(self, pieces):
         """Speak. Returns (speech, interrupted)."""
@@ -90,6 +94,8 @@ class App:
                 self.say([f"Goodbye, {self.address}."])
                 return False
             if cmd == "sleep":
+                if self.waiting():
+                    self.brain.tools.cancel()
                 self.say(["Very good."])
                 return True
             if self.answer(text):
@@ -97,9 +103,9 @@ class App:
                 wait = 6
                 continue
             wait_quiet(self.mic)
-            if not self.ears["follow_up"]:
+            if not self.ears["follow_up"] and not self.waiting():
                 return True
-            wait = self.ears["follow_up"]
+            wait = 8 if self.waiting() else self.ears["follow_up"]
 
     def run(self):
         self.say([f"All systems online, {self.address}."])
