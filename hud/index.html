@@ -210,7 +210,7 @@ const flow = []; function network(d) {
   k.lineTo((flow.length - 1) / 39 * w, h); k.lineTo(0, h); k.fillStyle = blue(.15); k.fill();
 }
 const deeds = {open_app: 'Opening an app', close_app: 'Closing an app', close_all_apps: 'Closing apps', open_website: 'Opening a website', search_in_browser: 'Searching the web', browser: 'Working the browser',
-  read_page: 'Reading the page', click: 'Clicking', look_at_screen: 'Looking at your screen', get_weather: 'Checking the weather', get_battery: 'Checking the battery', set_volume: 'Changing the volume', set_reminder: 'Setting a reminder',
+  read_page: 'Reading the page', click: 'Clicking', type_text: 'Typing', look_at_screen: 'Looking at your screen', get_weather: 'Checking the weather', get_battery: 'Checking the battery', set_volume: 'Changing the volume', set_reminder: 'Setting a reminder',
   list_reminders: 'Checking reminders', cancel_reminder: 'Cancelling a reminder', read_calendar: 'Reading your calendar', add_event: 'Preparing an event', remember: 'Saving a note', recall: 'Checking notes', forget: 'Finding a note', display: 'Adjusting the display'};
 let deed; function log(m) {
   if (m.ok === undefined) { deed = document.createElement('div'); deed.textContent = deeds[m.name] || m.name; $('log').prepend(deed); while ($('log').children.length > 9) $('log').lastChild.remove(); }

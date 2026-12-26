@@ -43,6 +43,7 @@ Double-click `start-jarvis.command` to start him. Add it to System Settings > Ge
 - Volume: "volume to 30", "louder", "mute"
 - Battery: "how much battery is left?"
 - Weather: "will it rain tomorrow?" (home city is set in `config.toml`)
+- Type: "type hello world in Notes", "write a reply saying I'll join at 5", "put Project review in the subject", "search this site for headphones". He writes and you press Send. He refuses password, code and card fields, and terminals.
 
 He cannot delete your files, send messages or run terminal commands.
 
@@ -66,7 +67,8 @@ A window opens with him. Press `f` or double-click for full screen. "Hide your d
 
 - Screen: System Settings > Privacy & Security > Screen Recording, turn on your terminal, restart it.
 - Tabs: click Allow when macOS asks whether the terminal may control Google Chrome.
-- Reading, clicking and scrolling pages: in Chrome, View > Developer > Allow JavaScript from Apple Events.
+- Typing in Mac apps: System Settings > Privacy & Security > Accessibility, turn on your terminal.
+- Reading, clicking, typing and scrolling pages: in Chrome, View > Developer > Allow JavaScript from Apple Events.
 
 He takes one picture per question, sends it to Gemini and keeps no file. Incognito windows are never listed, read or controlled, but a picture shows whatever is visible.
 
@@ -78,7 +80,7 @@ Google uses free-tier Gemini content to improve its products. Do not tell him pa
 
 ## Files
 
-`ears.py` mic, wake word, speech-to-text | `reminders.py` reminders and timers | `agenda.py` calendar | `briefing.py` morning briefing | `screen.py` screen pictures | `chrome.py` tabs and pages | `hud.py` and `hud/` display | `banter.py` quick lines | `brain.py` LLMs and fallback | `voice.py` text-to-speech | `tools.py` Mac actions | `memory.py` saved notes | `app.py` conversation loop
+`ears.py` mic, wake word, speech-to-text | `reminders.py` reminders and timers | `agenda.py` calendar | `briefing.py` morning briefing | `screen.py` screen pictures | `chrome.py` tabs and pages | `keyboard.py` typing | `hud.py` and `hud/` display | `banter.py` quick lines | `brain.py` LLMs and fallback | `voice.py` text-to-speech | `tools.py` Mac actions | `memory.py` saved notes | `app.py` conversation loop
 
 Tests: `pip install pytest && python -m pytest`
 

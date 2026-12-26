@@ -15,7 +15,7 @@ from urllib.parse import quote_plus, urlencode, urlparse
 
 import requests
 
-from . import chrome, screen
+from . import chrome, keyboard, screen
 from .agenda import CalendarError, describe
 from .hud import bus
 from .mac import ToolError, run
@@ -26,6 +26,8 @@ from .reminders import show as show_reminders
 APP_DIRS = [Path("/Applications"), Path("/Applications/Utilities"), Path("/System/Applications"),
             Path("/System/Applications/Utilities"), Path.home() / "Applications"]
 EXTRA_APPS = {"Safari", "Finder"}  # not always listed in the folders above
+# Pasted text could run as a command here.
+COMMAND_LINE = re.compile(r"terminal|iterm|warp|ghostty|kitty|alacritty|hyper|tabby|wezterm", re.I)
 # Closing these can end a call, a download or running work, so ask first.
 ASK_FIRST = re.compile(r"chrome|safari|firefox|brave|\barc\b|edge|opera|vivaldi|\bdia\b|comet|terminal|iterm|warp|ghostty|kitty|"
                        r"alacritty|visual studio|vscode|cursor|xcode|android studio|intellij|pycharm|webstorm|windsurf|\bzed\b|"
@@ -282,7 +284,7 @@ class Toolbox:
         self._asked = 0.0
         self.forgot = False  # set when a fact was deleted, so the brain drops it from the chat too
         self._tools = {"open_app": open_app, "open_website": open_website, "search_in_browser": search_in_browser, "browser": self.browser,
-                       "read_page": self.read_page, "click": self.click, "look_at_screen": self.look_at_screen,
+                       "read_page": self.read_page, "click": self.click, "type_text": self.type_text, "look_at_screen": self.look_at_screen,
                        "display": self.display,
                        "close_app": self.close_app, "close_all_apps": self.close_all_apps,
                        "set_volume": set_volume, "get_battery": get_battery,
@@ -305,6 +307,14 @@ class Toolbox:
                  "choose what to click."),
             spec("click", "Click a link or button on the current Chrome page by its visible words.", ["words"],
                  words=text("The words on it, as short as is still clear")),
+            spec("type_text", "Write text for the user in a field on the current Chrome page or in a Mac app. It never sends or "
+                 "submits, except that search=true runs a search on the page.", ["text"],
+                 text=text("Exactly what to type. If the user dictates, keep their words and fix only punctuation. If they say "
+                           "'write a reply saying...', compose it in their voice"),
+                 field=text("Name of the field on the page, e.g. subject, search, message. Leave out for where the cursor is"),
+                 app=text("Mac app to type in, e.g. Notes. Leave out for the page or app in front"),
+                 replace={"type": "boolean", "description": "true to replace what is in the field, e.g. 'change it to...'"},
+                 search={"type": "boolean", "description": "true only to search with the page's own search box"}),
             spec("look_at_screen", "Take one picture of the user's screen and answer from it. Use it for anything about what is on "
                  "screen: errors, code, images, documents, apps, 'this', 'here', 'what am I looking at'.", ["question"],
                  question=text("The user's full question")),
@@ -472,6 +482,31 @@ class Toolbox:
         if found["kind"] == "button" or RISKY.search(found["text"]):
             return self.ask(f"click '{found['text']}' on {chrome.short(tab)}", press)
         return press()
+
+    def type_text(self, text, field="", app="", replace=False, search=False):
+        text = text.rstrip()
+        if not text:
+            raise ToolError("ask what to type")
+        if SECRET.search(text):
+            raise ToolError("not typed. Passwords, PINs, keys and card numbers are for the user to type")
+        if app and not re.search("chrome|browser|page", app, re.I):
+            name = find_app(app, installed_apps())
+            if not name:
+                raise ToolError(f"no installed app matches '{app}'")
+        else:
+            name = None if app or field or search else keyboard.front_app()
+            if name in (None, chrome.APP):
+                return keyboard.into_page(text, field, replace, search)
+        if COMMAND_LINE.search(name) or name in own_app():
+            raise ToolError(f"I do not type into {name}, because the text could run as a command. Ask the user to click where it "
+                            "should go, or to name the app")
+        if app:
+            run("open", "-a", name)
+            time.sleep(1)
+            front = keyboard.front_app()
+            if front and front != name:
+                raise ToolError(f"{name} did not come to the front, so nothing was typed")
+        return keyboard.into_app(text, name)
 
     def look_at_screen(self, question):
         hidden = bus.watched
