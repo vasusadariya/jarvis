@@ -4,6 +4,7 @@ python -m jarvis --check    test keys, models, mic and voice
 python -m jarvis --memory   show all saved notes and reminders
 python -m jarvis --forget-all   delete all of it"""
 import argparse
+import os
 import sys
 
 from . import config
@@ -11,12 +12,13 @@ from . import config
 
 def build_brain(cfg):
     from .brain import Brain
+    from .agenda import Calendar
     from .memory import Memory
     from .reminders import Reminders
     from .tools import Toolbox
     return Brain(config.usable_models(cfg), cfg["you"]["address"], cfg["brain"]["max_turns"],
                  tools=Toolbox(cfg["you"].get("city", ""), Memory(config.MEMORY), cfg["you"]["address"],
-                               Reminders(config.MEMORY)))
+                               Reminders(config.MEMORY), Calendar(os.environ.get("GOOGLE_CALENDAR_ICS", ""))))
 
 
 def memory_command(erase):
@@ -35,6 +37,7 @@ def memory_command(erase):
 
 
 def text_mode(cfg):
+    from . import briefing
     from .app import announcement, closing_line, command, safe_reply
     from .banter import Banter
     from .ears import addressed
@@ -58,6 +61,9 @@ def text_mode(cfg):
         if cmd == "sleep":
             brain.tools.cancel()
             line = banter.special(closing_line(q))
+        if cmd is None and not brain.tools.pending and briefing.wanted(q):
+            opening = line or f"Your briefing, {cfg['you']['address']}."
+            line = "".join(briefing.compose(brain.tools, opening, cfg["you"].get("city", "")))
         if line:
             print("Jarvis:", line)
             continue
@@ -120,6 +126,13 @@ def check(cfg):
         from .tools import get_weather
         return get_weather(cfg["you"].get("city"))
 
+    def calendar():
+        from datetime import date
+
+        from .agenda import Calendar
+        found = Calendar(os.environ["GOOGLE_CALENDAR_ICS"]).events(date.today(), 7)
+        return f"connected, {len(found)} events in the next 7 days"
+
     models = config.usable_models(cfg)
     if not models:
         ok = False
@@ -127,6 +140,10 @@ def check(cfg):
     for m in models:
         step(f"brain, {m['name']}", lambda m=m: brain_ok(m))
     step("weather", weather)
+    if os.environ.get("GOOGLE_CALENDAR_ICS", "").strip():
+        step("calendar", calendar)
+    else:
+        print("SKIP  calendar: no GOOGLE_CALENDAR_ICS in .env")
     step("speech models", speech_models)
     step("microphone", mic)
     step("voice", voice)

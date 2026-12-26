@@ -5,6 +5,7 @@ import sys
 import time
 from datetime import datetime, timedelta
 
+from . import briefing
 from .brain import BrainError
 from .ears import RATE, addressed, clean, wait_quiet
 from .reminders import spoken
@@ -54,7 +55,7 @@ def safe_reply(brain, text):
 class App:
     def __init__(self, cfg, mic, wake, listener, stt, voice, brain, banter, chime=chime, reminders=None):
         self.ears = cfg["ears"]
-        self.address = cfg["you"]["address"]
+        self.address, self.city = cfg["you"]["address"], cfg["you"].get("city", "")
         self.mic, self.wake, self.listener, self.stt = mic, wake, listener, stt
         self.voice, self.brain, self.chime = voice, brain, chime
         self.banter, self.reminders = banter, reminders
@@ -164,7 +165,11 @@ class App:
                 self.say([self.banter.special(closing_line(text))])
                 return True
             line = None if self.waiting() else self.banter.reply(text)
-            interrupted = self.say([line])[1] if line else self.answer(text)
+            if self.brain.tools and not self.waiting() and briefing.wanted(text):
+                opening = line or f"Your briefing, {self.address}."
+                interrupted = self.say(briefing.compose(self.brain.tools, opening, self.city))[1]
+            else:
+                interrupted = self.say([line])[1] if line else self.answer(text)
             if interrupted:
                 self.chime()
                 text = self.hear(6)

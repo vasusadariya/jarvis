@@ -45,6 +45,12 @@ def server():
                     self.wfile.write(f"data: {json.dumps(d)}\n\n".encode())
                 self.wfile.write(b"data: [DONE]\n\n")
                 return
+            if m == "planner" and body["messages"][-1]["role"] == "user":
+                d = {"id": "1", "object": "chat.completion.chunk", "created": 0, "model": "m", "choices": [
+                    {"index": 0, "finish_reason": None, "delta": {"tool_calls": [{"index": 0, "id": "a", "function": {
+                        "name": "read_calendar", "arguments": '{"first_day": "2026-12-28"}'}}]}}]}
+                self.wfile.write(f"data: {json.dumps(d)}\n\ndata: [DONE]\n\n".encode())
+                return
             if m == "closer" and body["messages"][-1]["role"] == "user":
                 d = {"id": "1", "object": "chat.completion.chunk", "created": 0, "model": "m", "choices": [
                     {"index": 0, "finish_reason": None, "delta": {"tool_calls": [{"index": 0, "id": "a", "function": {
@@ -160,3 +166,20 @@ def test_only_matching_notes_are_sent_and_forgetting_clears_the_chat(server, tmp
     b.tools.pending and list(b.reply("Yes."))
     b.remember("Yes.", "Forgotten.")
     assert b.history == [] and [f[1] for f in m.all()] == ["The user's favourite food is dosa."]
+
+
+def test_calendar_events_never_reach_the_model(server):
+    from datetime import datetime
+
+    class Cal:
+        connected = True
+
+        def events(self, first, days):
+            return [(datetime(2026, 12, 28, 15), "Secret surgery", False)]
+    models, seen = server
+    b = Brain(models("planner"), log=lambda s: None, tools=Toolbox(calendar=Cal()))
+    said = "".join(b.reply("what is on Monday?"))
+    assert "At 3 PM, Secret surgery." in said
+    b.remember("what is on Monday?", said)
+    list(b.reply("and what else?"))
+    assert "surgery" not in json.dumps(seen) and len(seen) == 2

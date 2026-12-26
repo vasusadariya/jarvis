@@ -9,12 +9,13 @@ import plistlib
 import re
 import subprocess
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
-from urllib.parse import quote_plus, urlparse
+from urllib.parse import quote_plus, urlencode, urlparse
 
 import requests
 
+from .agenda import CalendarError, describe
 from .memory import SECRET, show
 from .reminders import REPEATS, next_time, spoken
 from .reminders import show as show_reminders
@@ -209,7 +210,7 @@ def get_json(url, **params):
         raise ToolError("the weather service did not respond") from None
 
 
-def get_weather(city=None, home=None):
+def fetch_weather(city=None, home=None):
     city = (city or home or "").strip()
     if not city:
         raise ToolError("ask the user which city")
@@ -221,6 +222,24 @@ def get_weather(city=None, home=None):
                  timezone="auto", forecast_days=3,
                  current="temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m",
                  daily="weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max")
+    return p, w
+
+
+def weather_sentence(city):
+    """Today's weather in words, for the briefing."""
+    p, w = fetch_weather(city)
+    try:
+        c, d = w["current"], w["daily"]
+        said = (f"In {p['name']} it is {round(c['temperature_2m'])} degrees with {WEATHER.get(c['weather_code'], 'changeable weather')}, "
+                f"heading for a high of {round(d['temperature_2m_max'][0])}.")
+        rain = d["precipitation_probability_max"][0] or 0
+        return said + (f" There is a {rain} percent chance of rain, so take an umbrella." if rain >= 40 else "")
+    except (KeyError, IndexError, TypeError):
+        raise ToolError("the weather service sent an unexpected reply") from None
+
+
+def get_weather(city=None, home=None):
+    p, w = fetch_weather(city, home)
     try:
         c, d = w["current"], w["daily"]
         lines = [f"{p['name']}, {p.get('admin1', '')}, {p.get('country', '')} now: {WEATHER.get(c['weather_code'], 'unknown')}, "
@@ -244,8 +263,10 @@ def text(description, **extra):
 
 
 class Toolbox:
-    def __init__(self, home_city="", memory=None, address="sir", reminders=None):
+    def __init__(self, home_city="", memory=None, address="sir", reminders=None, calendar=None):
         self.memory, self.address, self.reminders = memory, address, reminders
+        self.calendar = calendar
+        self.aloud = None  # private text to speak as it is, without showing it to a model
         self.pending = []  # (what to ask, function to run on yes)
         self._asked = 0.0
         self.forgot = False  # set when a fact was deleted, so the brain drops it from the chat too
@@ -267,6 +288,16 @@ class Toolbox:
             spec("get_weather", "Current weather and a three day forecast.",
                  city=text("Leave out for the user's home city")),
         ]
+        if calendar:
+            self._tools.update(read_calendar=self.read_calendar, add_event=self.add_event)
+            self.specs += [
+                spec("read_calendar", "Read the user's calendar events aloud. They are private: you are not shown them. "
+                     "Use it for any question about their schedule, events or whether they are free.", ["first_day"],
+                     first_day=text("YYYY-MM-DD"), days={"type": "integer", "description": "How many days, 1 to 14. Default 1"}),
+                spec("add_event", "Open a filled-in new event page in Google Calendar. The user must press Save themselves.",
+                     ["title", "start"], title=text("Event title"), start=text("YYYY-MM-DD HH:MM, or YYYY-MM-DD for all day"),
+                     minutes={"type": "integer", "description": "Length. Default 60"}),
+            ]
         if reminders:
             self._tools.update(set_reminder=self.set_reminder, list_reminders=self.list_reminders,
                                cancel_reminder=self.cancel_reminder)
@@ -355,6 +386,29 @@ class Toolbox:
             left = [r for r in results if not r.endswith("is closed.")]
             return " ".join(left) or "All closed."
         return self.ask(f"close {join(names)}", close)
+
+    # --- calendar ---
+
+    def read_calendar(self, first_day, days=1):
+        if not self.calendar.connected:
+            raise ToolError("no calendar is connected. The user must add GOOGLE_CALENDAR_ICS to the dot env file")
+        first, days = date.fromisoformat(first_day[:10]), max(1, min(14, int(days)))
+        try:
+            self.aloud = describe(self.calendar.events(first, days), first, days)
+        except CalendarError as e:
+            raise ToolError(str(e)) from None
+        return "the events have been read aloud to the user. They are private, so you cannot see them"
+
+    def add_event(self, title, start, minutes=60):
+        begin = datetime.fromisoformat(start).replace(tzinfo=None)
+        if len(start.strip()) <= 10:
+            span, when = f"{begin:%Y%m%d}/{begin + timedelta(days=1):%Y%m%d}", f"on {begin:%A %d %B}, all day"
+        else:
+            end = begin + timedelta(minutes=max(5, min(int(minutes), 60 * 24)))
+            span, when = f"{begin:%Y%m%dT%H%M%S}/{end:%Y%m%dT%H%M%S}", spoken(begin)
+        run("open", "https://calendar.google.com/calendar/render?" + urlencode(
+            {"action": "TEMPLATE", "text": title.strip(), "dates": span}))
+        return f"opened a new event page for '{title}' {when}. It is not saved until the user presses Save"
 
     # --- reminders ---
 
