@@ -51,6 +51,12 @@ def server():
                         "name": "read_calendar", "arguments": '{"first_day": "2026-12-28"}'}}]}}]}
                 self.wfile.write(f"data: {json.dumps(d)}\n\ndata: [DONE]\n\n".encode())
                 return
+            if m == "seer" and isinstance(body["messages"][-1]["content"], str):
+                d = {"id": "1", "object": "chat.completion.chunk", "created": 0, "model": "m", "choices": [
+                    {"index": 0, "finish_reason": None, "delta": {"tool_calls": [{"index": 0, "id": "a", "function": {
+                        "name": "look_at_screen", "arguments": '{"question": "what is wrong?"}'}}]}}]}
+                self.wfile.write(f"data: {json.dumps(d)}\n\ndata: [DONE]\n\n".encode())
+                return
             if m == "closer" and body["messages"][-1]["role"] == "user":
                 d = {"id": "1", "object": "chat.completion.chunk", "created": 0, "model": "m", "choices": [
                     {"index": 0, "finish_reason": None, "delta": {"tool_calls": [{"index": 0, "id": "a", "function": {
@@ -183,3 +189,25 @@ def test_calendar_events_never_reach_the_model(server):
     b.remember("what is on Monday?", said)
     list(b.reply("and what else?"))
     assert "surgery" not in json.dumps(seen) and len(seen) == 2
+
+
+def test_looking_at_the_screen(server, monkeypatch):
+    from jarvis import screen
+    monkeypatch.setattr(screen, "capture", lambda: b"PIC")
+    models, seen = server
+    ms = models("seer", "busy", "good")
+    ms[1]["vision"] = ms[2]["vision"] = True
+    b = Brain(ms, log=lambda s: None, tools=Toolbox())
+    assert "".join(b.reply("what is wrong here?")) == "Paris, sir."
+    assert [x["model"] for x in seen] == ["seer", "busy", "good"]  # a busy model is passed over
+    question, picture = seen[-1]["messages"][-1]["content"]
+    assert question["text"] == "what is wrong?" and picture["image_url"]["url"] == "data:image/jpeg;base64,UElD"
+    b.remember("what is wrong here?", "Paris, sir.")
+    assert "UElD" not in json.dumps(b.history) and b.tools.look is None
+
+
+def test_no_model_that_can_see(server, monkeypatch):
+    from jarvis import screen
+    monkeypatch.setattr(screen, "capture", lambda: b"PIC")
+    models, _ = server
+    assert "Gemini key" in "".join(Brain(models("seer"), log=lambda s: None, tools=Toolbox()).reply("look"))

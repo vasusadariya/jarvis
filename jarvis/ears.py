@@ -6,6 +6,7 @@ import time
 import numpy as np
 
 from .config import MODELS
+from .hud import bus
 
 RATE = 16000
 FRAME = 1280  # 80 ms, the size the wake word model expects
@@ -41,6 +42,8 @@ class Mic:
 
     def _cb(self, data, frames, t, status):
         self._q.put(data[:, 0].copy())
+        if bus.watched:
+            bus.level("mic", np.sqrt(np.mean((data[:, 0] / 32768.0) ** 2)) * 6)
 
     def read(self):
         try:

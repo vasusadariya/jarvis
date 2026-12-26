@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Jarvis</title>
+<style>
+:root{--ice:#dff7ff;--cyan:#5cd4ff;--blue:#1c86d8;--deep:#0a3a63;--warn:#ffb648;--ink:#020812;
+  --line:rgba(92,212,255,.28);--soft:rgba(160,220,245,.72)}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden;background:var(--ink);color:var(--ice);cursor:default;
+  font-family:"DIN Alternate","Avenir Next Condensed","Bahnschrift","Roboto Condensed","Arial Narrow",sans-serif}
+body{background:radial-gradient(ellipse at 50% 46%,#07263f 0,#04142a 38%,var(--ink) 78%)}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+.side{position:fixed;top:4vh;bottom:4vh;width:min(23vw,310px);display:flex;flex-direction:column;gap:2.4vh}
+#left{left:2.6vw;transform:perspective(1100px) rotateY(13deg);transform-origin:left}
+#right{right:2.6vw;transform:perspective(1100px) rotateY(-13deg);transform-origin:right}
+.panel{position:relative;padding:14px 16px 15px;opacity:0;clip-path:inset(0 0 100% 0);
+  background:linear-gradient(160deg,rgba(28,134,216,.13),rgba(10,58,99,.05))}
+.panel::before{content:"";position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(var(--cyan),var(--cyan)) 0 0/22px 2px,linear-gradient(var(--cyan),var(--cyan)) 0 0/2px 22px,
+   linear-gradient(var(--cyan),var(--cyan)) 100% 100%/22px 2px,linear-gradient(var(--cyan),var(--cyan)) 100% 100%/2px 22px,
+   linear-gradient(var(--line),var(--line)) 0 0/100% 1px,linear-gradient(var(--line),var(--line)) 0 100%/100% 1px;background-repeat:no-repeat}
+.live .panel{animation:unfold .75s cubic-bezier(.2,.8,.2,1) forwards;animation-delay:calc(1.1s + var(--i)*.16s)}
+@keyframes unfold{0%{opacity:0;clip-path:inset(0 0 100% 0)}35%{opacity:1}45%{opacity:.35}60%{opacity:1}100%{opacity:1;clip-path:inset(0)}}
+h2{font-size:13px;font-weight:600;color:var(--cyan);margin-bottom:10px}
+.row{display:grid;grid-template-columns:72px 1fr 42px;align-items:center;gap:10px;font-size:15px;height:25px}
+.row b{font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
+.bar{height:9px;background:repeating-linear-gradient(90deg,rgba(92,212,255,.17) 0 4px,transparent 4px 7px)}
+.bar i{display:block;height:100%;width:0;transition:width .9s cubic-bezier(.3,.8,.3,1);
+  background:repeating-linear-gradient(90deg,var(--cyan) 0 4px,transparent 4px 7px)}
+.hot .bar i{background:repeating-linear-gradient(90deg,var(--warn) 0 4px,transparent 4px 7px)}.hot b{color:var(--warn)}
+#clock{font-size:clamp(40px,4.9vw,70px);line-height:.95;font-variant-numeric:tabular-nums}
+#date{font-size:17px;color:var(--soft);margin-top:7px}
+#temp{font-size:42px;line-height:1}#sky{font-size:16px;color:var(--soft);margin-top:5px}
+#net{display:block;position:static;width:100%;height:52px}
+.pair{display:flex;justify-content:space-between;font-size:14px;color:var(--soft);margin-top:7px;font-variant-numeric:tabular-nums}
+li{list-style:none;font-size:16px;line-height:1.25;padding:7px 0;border-top:1px solid rgba(92,212,255,.14)}
+li:first-child{border:0;padding-top:0}li span{display:block;font-size:13px;color:var(--cyan)}
+#log{font-size:14px;color:var(--soft);line-height:1.6;overflow:hidden}
+#log div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;animation:slip .4s ease-out}
+#log .bad{color:var(--warn)}@keyframes slip{from{opacity:0;transform:translateX(-14px)}}
+#logs{flex:1;min-height:90px;overflow:hidden}
+#talk{position:fixed;left:50%;bottom:5vh;transform:translateX(-50%);width:min(48vw,760px);text-align:center;min-height:104px;
+  display:flex;flex-direction:column;justify-content:flex-end;gap:9px}
+#you{font-size:18px;color:var(--cyan);min-height:22px}
+#said{font-size:clamp(21px,2vw,30px);line-height:1.25;text-shadow:0 0 22px rgba(92,212,255,.55);text-wrap:balance}
+#mode{position:fixed;left:50%;top:4vh;transform:translateX(-50%);font-size:19px;color:var(--ice);text-align:center}
+#shot{position:fixed;left:50%;top:46%;width:min(46vw,740px);transform:translate(-50%,-50%) scale(.72);opacity:0;pointer-events:none;
+  overflow:hidden;transition:opacity .45s,transform .7s cubic-bezier(.2,.9,.2,1);outline:1px solid var(--cyan);outline-offset:7px;
+  box-shadow:0 0 70px rgba(28,134,216,.55)}
+#shot.on{opacity:1;transform:translate(-50%,-50%) scale(1)}
+#shot img{display:block;width:100%;filter:saturate(.35) brightness(.8) contrast(1.1)}
+#shot::before{content:"";position:absolute;inset:0;z-index:1;background:linear-gradient(rgba(16,110,190,.42),rgba(16,110,190,.42)),
+  repeating-linear-gradient(0deg,transparent 0 3px,rgba(2,8,18,.35) 3px 4px)}
+#shot::after{content:"";position:absolute;left:0;right:0;height:26%;top:-26%;z-index:2;
+  background:linear-gradient(transparent,rgba(92,212,255,.4));border-bottom:2px solid var(--ice)}
+#shot.on::after{animation:sweep 1.5s linear infinite}@keyframes sweep{to{top:100%}}
+@media(max-width:900px),(max-height:560px){.side{display:none}#talk{width:88vw}}
+@media(max-height:760px){#logs{display:none}}
+@media(prefers-reduced-motion:reduce){.live .panel{animation-duration:.01s}#shot.on::after{animation:none}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="mode" role="status"></div>
+<section class="side" id="left">
+  <div class="panel" style="--i:0"><h2>This Mac</h2>
+    <div class="row" id="cpu">Processor<div class="bar"><i></i></div><b>–</b></div>
+    <div class="row" id="memory">Memory<div class="bar"><i></i></div><b>–</b></div>
+    <div class="row" id="disk">Disk<div class="bar"><i></i></div><b>–</b></div>
+    <div class="row" id="battery">Battery<div class="bar"><i></i></div><b>–</b></div></div>
+  <div class="panel" style="--i:1"><h2>Network</h2><canvas id="net"></canvas>
+    <div class="pair"><span id="down">Down –</span><span id="up">Up –</span></div></div>
+  <div class="panel" id="logs" style="--i:2"><h2>Actions</h2><div id="log"></div></div>
+</section>
+<section class="side" id="right">
+  <div class="panel" style="--i:0"><div id="clock"></div><div id="date"></div></div>
+  <div class="panel" style="--i:1"><h2 id="place">Weather</h2><div id="temp">–</div><div id="sky"></div></div>
+  <div class="panel" style="--i:2"><h2>Reminders</h2><ul id="agenda" style="padding:0"><li>None set</li></ul></div>
+</section>
+<div id="shot"><img alt=""></div>
+<div id="talk"><div id="you"></div><div id="said"></div></div>
+<script>
+const $ = id => document.getElementById(id), cv = $('c'), g = cv.getContext('2d');
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let W, H, R, cx, cy, floor;
+let state = 'offline', born = performance.now(), changed = 0, level = 0, target = 0, heardLevel = 0;
+const mix = {listen: 0, think: 0, speak: 0, scan: 0, off: 1};   // each eases from 0 to 1 as the state changes
+const bars = new Float32Array(96), TAU = Math.PI * 2, spin = [0, 0, 0, 0, 0];
+const dust = Array.from({length: 90}, () => ({a: Math.random() * TAU, r: .5 + Math.random() * 1.5, z: .3 + Math.random() * .7, v: (Math.random() - .5) * .05}));
+const blue = a => `rgba(92,212,255,${a})`, ice = a => `rgba(223,247,255,${a})`, mid = a => `rgba(28,134,216,${a})`;
+
+function size() {
+  const d = Math.min(devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight; cv.width = W * d; cv.height = H * d; g.setTransform(d, 0, 0, d, 0, 0);
+  cx = W / 2; cy = H * .47; R = Math.min(W * .2, H * .27);
+  // The grid floor never changes, so it is drawn once.
+  floor = document.createElement('canvas'); floor.width = W; floor.height = H;
+  const f = floor.getContext('2d'), top = H * .7;
+  for (let i = -26; i <= 26; i++) {
+    const l = f.createLinearGradient(0, top, 0, H); l.addColorStop(0, mid(0)); l.addColorStop(1, mid(.3));
+    f.strokeStyle = l; f.beginPath(); f.moveTo(cx + i * 26, top); f.lineTo(cx + i * 170, H); f.stroke();
+  }
+}
+addEventListener('resize', size); size();
+
+const ease = x => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3);
+function arc(r, from, to, width, color) { g.beginPath(); g.arc(0, 0, r, from, to); g.lineWidth = width; g.strokeStyle = color; g.stroke(); }
+function glow(r, from, to, width, a) { arc(r, from, to, width * 5, blue(a * .1)); arc(r, from, to, width * 2.4, blue(a * .2)); arc(r, from, to, width, ice(a)); }
+function ticks(r, n, len, every, a, part) {
+  g.beginPath(); g.lineWidth = 1; g.strokeStyle = blue(a);
+  for (let i = 0; i < n * part; i++) { const t = i / n * TAU, l = i % every ? len : len * 2.1, c = Math.cos(t), s = Math.sin(t); g.moveTo(c * r, s * r); g.lineTo(c * (r + l), s * (r + l)); }
+  g.stroke();
+}
+
+let last = performance.now(), frame = 0;
+function draw(now) {
+  requestAnimationFrame(draw);
+  // Half the frames while nobody is talking, to keep the Mac cool.
+  if (state === 'standby' && now - born > 4000 && now - changed > 1500 && ++frame % 2) return;
+  const dt = Math.min(.05, (now - last) / 1000), t = now / 1000; last = now;
+  const want = {listen: state === 'listening', think: state === 'thinking', speak: state === 'speaking', scan: scanning, off: state === 'offline'};
+  for (const k in mix) mix[k] += ((want[k] ? 1 : 0) - mix[k]) * Math.min(1, dt * 6);
+  if (state === 'speaking' && now - heardLevel > 250) target = .3 + .25 * Math.sin(t * 9) * Math.sin(t * 5.3);   // voices that report no loudness
+  else if (now - heardLevel > 250) target = 0;
+  level += (target - level) * Math.min(1, dt * 16);
+  const open = ease((now - born - 150) / 1700), lit = open * (1 - mix.off * .72), pulse = 1 + level * .09 + Math.sin(t * 1.4) * .008;
+
+  g.clearRect(0, 0, W, H);
+  g.globalAlpha = lit; g.drawImage(floor, 0, 0, W, H);
+  for (let i = 0; i < 11; i++) { const p = ((i + t * .22 * (calm ? 0 : 1)) % 11) / 11, y = H * .7 + H * .3 * p * p; g.fillStyle = mid(.32 * p); g.fillRect(0, y, W, 1); }
+  g.globalAlpha = 1;
+
+  g.save(); g.translate(cx, cy); g.globalCompositeOperation = 'lighter';
+  const halo = g.createRadialGradient(0, 0, 0, 0, 0, R * 1.7);
+  halo.addColorStop(0, blue((.2 + level * .4) * lit)); halo.addColorStop(.35, mid((.17 + level * .15) * lit)); halo.addColorStop(1, mid(0));
+  g.fillStyle = halo; g.beginPath(); g.arc(0, 0, R * 1.7, 0, TAU); g.fill();
+
+  const speed = calm ? 0 : (1 + mix.think * 5 + mix.listen * .6) * (1 - mix.off * .9);
+  [.11, -.17, .3, -.42, .07].forEach((v, i) => spin[i] += v * dt * speed);
+  const out = 1 + (1 - open) * .5 + mix.listen * .035;
+
+  // Motes drift around the core, and stream into it while he thinks.
+  for (const p of dust) {
+    p.a += (p.v + mix.think * .9 * p.z) * dt * (calm ? 0 : 1);
+    p.r -= mix.think * dt * .55 * p.z; if (p.r < .42) p.r = 1.9;
+    g.fillStyle = ice(.55 * p.z * lit * Math.min(1, (2 - p.r) * 2)); const s = 1 + p.z * 1.3;
+    g.fillRect(Math.cos(p.a) * p.r * R, Math.sin(p.a) * p.r * R * .94, s, s);
+  }
+  // Outer scale
+  g.save(); g.rotate(spin[4]); ticks(R * 1.27 * out, 180, 5, 15, .5 * lit, open); g.restore();
+  g.save(); g.rotate(spin[0]);
+  for (let i = 0; i < 3; i++) glow(R * 1.18 * out, i * TAU / 3, i * TAU / 3 + TAU * .22 * open, 1.6, .75 * lit);
+  g.restore();
+  g.save(); g.rotate(spin[1]);
+  arc(R * 1.08 * out, 0, TAU * .62 * open, 9, mid(.34 * lit)); arc(R * 1.08 * out, TAU * .68, TAU * (.68 + .2 * open), 9, blue(.42 * lit));
+  g.restore();
+
+  // Voice: 96 rays around the core. Yours reaches inward, his reaches outward.
+  const base = R * .8;
+  for (let i = 0; i < 96; i++) {
+    const m = Math.min(i, 96 - i) / 48, wave = Math.abs(Math.sin(m * 9 + t * 7) * .6 + Math.sin(m * 23 - t * 11) * .4);
+    const goal = level * (.25 + wave) + .02 + mix.think * .07 * (1 + Math.sin(t * 8 + i * .4));
+    bars[i] += (goal - bars[i]) * Math.min(1, dt * 20);
+    const a = i / 96 * TAU - Math.PI / 2, len = bars[i] * R * .42 * open, dir = 1 - 2 * mix.listen, c = Math.cos(a), s = Math.sin(a);
+    g.beginPath(); g.moveTo(c * base, s * base); g.lineTo(c * (base + dir * len + 2), s * (base + dir * len + 2));
+    g.lineWidth = R * .017; g.strokeStyle = (i % 4 ? blue : ice)((.4 + bars[i] * .6) * lit); g.stroke();
+  }
+  // Inner machinery
+  g.save(); g.scale(pulse, pulse);
+  g.save(); g.rotate(spin[2]); for (let i = 0; i < 12; i++) arc(R * .63, i * TAU / 12, i * TAU / 12 + TAU / 12 * .66 * open, R * .055, blue((.2 + (i % 3 ? 0 : .3) + level * .3) * lit)); g.restore();
+  g.save(); g.rotate(spin[3]); glow(R * .5, 0, TAU * .3 * open, 2, .85 * lit); glow(R * .5, Math.PI, Math.PI + TAU * .3 * open, 2, .85 * lit); g.restore();
+  ticks(R * .4, 60, 4, 5, .55 * lit, open);
+  arc(R * .36, 0, TAU * open, 1.2, ice(.7 * lit));
+  const heart = g.createRadialGradient(0, 0, 0, 0, 0, R * .36), hot = (.5 + level * .5 + mix.think * .15 * Math.sin(t * 10)) * lit;
+  heart.addColorStop(0, ice(Math.min(1, hot * 1.3))); heart.addColorStop(.3, blue(hot * .75)); heart.addColorStop(1, mid(.05));
+  g.fillStyle = heart; g.beginPath(); g.arc(0, 0, R * .36, 0, TAU); g.fill();
+  g.restore();
+  // A ripple whenever the state changes
+  const since = (now - changed) / 900; if (since < 1 && !calm) arc(R * (.4 + 1.3 * ease(since)), 0, TAU, 2.5 * (1 - since), ice(.65 * (1 - since)));
+  // Pointers to the side panels
+  if (W > 900) { g.strokeStyle = blue(.32 * lit); g.lineWidth = 1; for (const s of [-1, 1]) { const x = R * 1.36, e = x + (W / 2 - Math.min(W * .23, 310) - W * .035 - x) * ease((now - born - 900) / 900);
+    g.beginPath(); g.moveTo(s * x, 0); g.lineTo(s * Math.max(x, e - 30), 0); if (e > x + 30) g.lineTo(s * e, -26); g.stroke(); g.fillStyle = ice(.8 * lit); g.fillRect(s * x - 2, -2, 4, 4); } }
+  g.restore();
+}
+requestAnimationFrame(draw);
+
+// Text resolves out of random glyphs, then stays put.
+const decoding = new Map();
+function decode(el, text) {
+  clearInterval(decoding.get(el)); if (calm) return void (el.textContent = text);
+  let n = 0; const step = Math.max(1, text.length / 22), odd = '/\\<>+=:01';
+  decoding.set(el, setInterval(() => { n += step; el.textContent = text.slice(0, n) + [...text.slice(n, n + 5)].map(c => c === ' ' ? ' ' : odd[Math.random() * odd.length | 0]).join('');
+    if (n >= text.length) { clearInterval(decoding.get(el)); el.textContent = text; } }, 24));
+}
+const words = {standby: 'Standing by', listening: 'Listening', thinking: 'Thinking', speaking: '', offline: 'Offline'};
+function become(s) {
+  if (s === state) return; const was = state; state = s; changed = performance.now();
+  if (was === 'offline') { born = performance.now(); document.body.classList.remove('live'); void document.body.offsetWidth; document.body.classList.add('live'); }
+  decode($('mode'), scanning ? 'Reading your screen' : words[s] ?? '');
+  if (s === 'offline') endScan();
+  if (s === 'listening') $('said').textContent = '';
+}
+const rate = b => b > 1e6 ? (b / 1e6).toFixed(1) + ' MB/s' : Math.round(b / 1e3) + ' KB/s';
+function gauge(id, v, hot) { const e = $(id); if (v == null) return; e.querySelector('i').style.width = v + '%'; e.querySelector('b').textContent = Math.round(v) + '%'; e.classList.toggle('hot', hot); }
+const flow = []; function network(d) {
+  flow.push(d); if (flow.length > 40) flow.shift(); const c = $('net'), k = c.getContext('2d'), w = c.width = c.clientWidth * 2, h = c.height = 104, top = Math.max(5e4, ...flow);
+  k.beginPath(); flow.forEach((v, i) => k.lineTo(i / 39 * w, h - 4 - v / top * (h - 12))); k.strokeStyle = blue(1); k.lineWidth = 3; k.stroke();
+  k.lineTo((flow.length - 1) / 39 * w, h); k.lineTo(0, h); k.fillStyle = blue(.15); k.fill();
+}
+const deeds = {open_app: 'Opening an app', close_app: 'Closing an app', close_all_apps: 'Closing apps', open_website: 'Opening a website', search_in_browser: 'Searching the web', browser: 'Working the browser',
+  read_page: 'Reading the page', click: 'Clicking', look_at_screen: 'Looking at your screen', get_weather: 'Checking the weather', get_battery: 'Checking the battery', set_volume: 'Changing the volume', set_reminder: 'Setting a reminder',
+  list_reminders: 'Checking reminders', cancel_reminder: 'Cancelling a reminder', read_calendar: 'Reading your calendar', add_event: 'Preparing an event', remember: 'Saving a note', recall: 'Checking notes', forget: 'Finding a note', display: 'Adjusting the display'};
+let deed; function log(m) {
+  if (m.ok === undefined) { deed = document.createElement('div'); deed.textContent = deeds[m.name] || m.name; $('log').prepend(deed); while ($('log').children.length > 9) $('log').lastChild.remove(); }
+  else if (deed) { deed.textContent += m.ok ? ', done' : ', failed'; deed.classList.toggle('bad', !m.ok); }
+}
+let scanning = false, scanTimer; function scan(src) {
+  const im = $('shot').querySelector('img'); im.onload = () => { scanning = true; $('shot').classList.add('on'); decode($('mode'), 'Reading your screen'); };
+  im.src = src; clearTimeout(scanTimer); scanTimer = setTimeout(endScan, 14000);
+}
+function endScan() { if (!scanning) return; scanning = false; $('shot').classList.remove('on'); decode($('mode'), words[state] ?? ''); }
+const on = {
+  state: m => become(m.value), user: m => { decode($('you'), m.text); $('said').textContent = ''; },
+  jarvis: m => { decode($('said'), m.text); if (scanning) setTimeout(endScan, 900); },
+  level: m => { target = m.value; heardLevel = performance.now(); if (m.source === 'mic' && state !== 'listening') target *= state === 'standby' ? .35 : 0; },
+  tool: log, scan: m => scan('shot.jpg?' + m.id),
+  stats: m => { gauge('cpu', m.cpu, m.cpu > 85); gauge('memory', m.memory, m.memory > 90); gauge('disk', m.disk, m.disk > 92); gauge('battery', m.battery, m.battery <= 20 && !m.charging);
+    network(m.down); $('down').textContent = 'Down ' + rate(m.down); $('up').textContent = 'Up ' + rate(m.up); },
+  weather: m => { $('place').textContent = m.place; $('temp').textContent = m.temp + '°'; $('sky').textContent = `${m.sky[0].toUpperCase() + m.sky.slice(1)}, ${m.low}° to ${m.high}°`; },
+  agenda: m => { $('agenda').replaceChildren(...(m.items.length ? m.items : [{text: 'None set'}]).map(i => { const li = document.createElement('li');
+    if (i.due) { const s = document.createElement('span'), d = new Date(i.due), today = d.toDateString() === new Date().toDateString();
+      s.textContent = (today ? '' : d.toLocaleDateString([], {weekday: 'short', day: 'numeric', month: 'short'}) + ', ') + d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) + (i.repeat ? ', ' + i.repeat : ''); li.append(s); }
+    li.append(i.text); return li; })); }
+};
+function tick() { const d = new Date(); $('clock').textContent = d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit', hour12: true}).replace(/\s?[ap]m/i, ''); $('date').textContent = d.toLocaleDateString([], {weekday: 'long', day: 'numeric', month: 'long'}); }
+tick(); setInterval(tick, 1000);
+addEventListener('keydown', e => { if (e.key === 'f') document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); });
+addEventListener('dblclick', () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen());
+
+if (location.hash === '#demo' || location.protocol === 'file:') {   // a self-running tour, handy for videos
+  const say = (s, m) => setTimeout(() => on[m.kind](m), s * 1000), pic = document.createElement('canvas'); pic.width = 960; pic.height = 600;
+  const p = pic.getContext('2d'); p.fillStyle = '#1b2130'; p.fillRect(0, 0, 960, 600); p.font = '22px monospace';
+  ['def total(prices):', '    amount = 0', '    for p in prices', '        amount += p', '    return amount', '', "SyntaxError: expected ':'"].forEach((l, i) => { p.fillStyle = i === 6 ? '#ff8a8a' : '#c5d4ee'; p.fillText(l, 60, 90 + i * 46); });
+  const tour = () => {
+    say(0, {kind: 'state', value: 'standby'}); say(5, {kind: 'state', value: 'listening'}); say(7.5, {kind: 'user', text: "Jarvis, what's this error?"}); say(7.5, {kind: 'state', value: 'thinking'});
+    say(8.2, {kind: 'tool', name: 'look_at_screen'}); setTimeout(() => scan(pic.toDataURL()), 8300); say(8.9, {kind: 'tool', name: 'look_at_screen', ok: true});
+    say(12.5, {kind: 'state', value: 'speaking'}); say(12.5, {kind: 'jarvis', text: 'Line three is missing a colon after prices, sir.'}); say(16, {kind: 'jarvis', text: 'A small mark with a large ego. Add it and the code will run.'}); say(20, {kind: 'state', value: 'standby'}); };
+  tour(); setInterval(tour, 24000);
+  on.weather({place: 'Surat', temp: 24, sky: 'clear sky', low: 17, high: 31});
+  on.agenda({items: [{text: 'Project review', due: new Date(Date.now() + 36e5).toISOString()}, {text: 'Apply for jobs', due: new Date(Date.now() + 9e7).toISOString(), repeat: 'weekdays'}]});
+  let c = 30; setInterval(() => { c = Math.max(8, Math.min(80, c + Math.random() * 20 - 10)); on.stats({cpu: c, memory: 71, disk: 58, battery: 82, down: 2e5 + Math.random() * 9e5, up: 6e4}); }, 1000);
+  setInterval(() => { if (state === 'listening' || state === 'speaking') on.level({source: state === 'speaking' ? 'voice' : 'mic', value: .2 + Math.random() * .6}); }, 60);
+} else {
+  const live = new EventSource('live');
+  live.onmessage = e => { const m = JSON.parse(e.data); on[m.kind] && on[m.kind](m); };
+  live.onerror = () => become('offline');   // it reconnects by itself when Jarvis returns
+}
+</script>
+</body>
+</html>

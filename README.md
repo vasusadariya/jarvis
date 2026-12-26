@@ -37,7 +37,9 @@ Double-click `start-jarvis.command` to start him. Add it to System Settings > Ge
 - Remind: "remind me at 8 PM to call Mum", "set a timer for 10 minutes", "remind me every weekday at 9 to apply for jobs", "what are my reminders?", "cancel the call one". He speaks them aloud and shows a notification. Missed ones are announced when he next starts.
 - Morning briefing: "good morning, Jarvis" before noon, or "brief me" at any time. Date, weather, events, reminders and a low battery warning.
 - Calendar: "what's on my calendar tomorrow?", "am I free on Friday?", "add a project review on Friday at 3 PM" (opens a filled-in page, you press Save)
-- Open websites and searches: "open github.com", "search YouTube for lo-fi music"
+- Look at your screen: "what's this error?", "explain this diagram", "what am I looking at?"
+- Browse: "open GitHub, Gmail and LinkedIn", "search Amazon for a keyboard", "switch to the GitHub tab", "close this tab", "go back", "scroll down", "pause the video"
+- Read and click pages: "summarise this page", "click on the docs link". Buttons, and links such as Buy or Log out, always need your yes.
 - Volume: "volume to 30", "louder", "mute"
 - Battery: "how much battery is left?"
 - Weather: "will it rain tomorrow?" (home city is set in `config.toml`)
@@ -56,6 +58,18 @@ He saves only what you ask him to, in `data/memory.db` on your Mac, which git ig
 
 In Google Calendar on a computer, open Settings, pick your calendar, choose Integrate calendar, and copy "Secret address in iCal format" into `GOOGLE_CALENDAR_ICS` in `.env`. It gives read access to that calendar, so treat it like a password. Jarvis reads events aloud himself and never sends them to an AI model. New events you dictate do go through the model.
 
+## Display
+
+A window opens with him. Press `f` or double-click for full screen. "Hide your display" and "show your display" work too. `python -m jarvis --no-hud` runs without it, and opening `hud/index.html` directly plays a demo.
+
+## Screen and browser permissions
+
+- Screen: System Settings > Privacy & Security > Screen Recording, turn on your terminal, restart it.
+- Tabs: click Allow when macOS asks whether the terminal may control Google Chrome.
+- Reading, clicking and scrolling pages: in Chrome, View > Developer > Allow JavaScript from Apple Events.
+
+He takes one picture per question, sends it to Gemini and keeps no file. Incognito windows are never listed, read or controlled, but a picture shows whatever is visible.
+
 ## Privacy
 
 While he listens, speech is transcribed on the Mac. Sentences that are not for him are dropped at once: not shown, saved or sent. To go back to the wake word only, put `always_listen = false` under `[ears]` in `config.toml`.
@@ -64,7 +78,7 @@ Google uses free-tier Gemini content to improve its products. Do not tell him pa
 
 ## Files
 
-`ears.py` mic, wake word, speech-to-text | `reminders.py` reminders and timers | `agenda.py` calendar | `briefing.py` morning briefing | `banter.py` quick lines | `brain.py` LLMs and fallback | `voice.py` text-to-speech | `tools.py` Mac actions | `memory.py` saved notes | `app.py` conversation loop
+`ears.py` mic, wake word, speech-to-text | `reminders.py` reminders and timers | `agenda.py` calendar | `briefing.py` morning briefing | `screen.py` screen pictures | `chrome.py` tabs and pages | `hud.py` and `hud/` display | `banter.py` quick lines | `brain.py` LLMs and fallback | `voice.py` text-to-speech | `tools.py` Mac actions | `memory.py` saved notes | `app.py` conversation loop
 
 Tests: `pip install pytest && python -m pytest`
 

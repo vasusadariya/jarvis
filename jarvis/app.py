@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from . import briefing
 from .brain import BrainError
 from .ears import RATE, addressed, clean, wait_quiet
+from .hud import bus
 from .reminders import spoken
 from .tools import notify
 from .voice import Speech
@@ -64,9 +65,15 @@ class App:
         """True when Jarvis has asked a yes or no question."""
         return bool(self.brain.tools and self.brain.tools.pending)
 
+    @staticmethod
+    def show(sentence):
+        print(f"Jarvis: {sentence}")
+        bus.emit("state", value="speaking")
+        bus.emit("jarvis", text=sentence)
+
     def say(self, pieces):
         """Speak. Returns (speech, interrupted)."""
-        speech = Speech(self.voice, pieces, on_sentence=lambda s: print(f"Jarvis: {s}"))
+        speech = Speech(self.voice, pieces, on_sentence=self.show)
         interrupted = False
         while speech.talking:
             frame = self.mic.read()  # keep draining the mic, even with interrupting off
@@ -79,6 +86,7 @@ class App:
         return speech, interrupted
 
     def answer(self, text):
+        bus.emit("state", value="thinking")
         t0, first = time.time(), []
 
         def timed():
@@ -92,6 +100,10 @@ class App:
         if first:
             print(f"  [{getattr(self.brain, 'last', 'model')} began answering after {first[0]:.1f}s]")
         return interrupted
+
+    def woken(self):
+        self.chime()
+        bus.emit("state", value="listening")
 
     def due(self):
         return bool(self.reminders and self.reminders.ready())
@@ -111,15 +123,16 @@ class App:
         """Listen until someone talks to Jarvis. Returns what they said, "" if it was only his name,
         or None if a reminder is due.
         Speech that is not for him is dropped here: never printed, saved or sent anywhere."""
+        bus.emit("state", value="standby")
         self.wake.reset()
         if not self.ears.get("always_listen", True):
             while not self.wake.heard(self.mic.read()):
                 if self.due():
                     return None
-            self.chime()
+            self.woken()
             return ""
         while True:
-            audio, woke = self.listener.overhear(self.mic, self.wake, self.chime, self.due)
+            audio, woke = self.listener.overhear(self.mic, self.wake, self.woken, self.due)
             if audio is None:
                 return "" if woke else None
             if not woke and len(audio) > LONGEST_CALL:
@@ -135,6 +148,7 @@ class App:
 
     def hear(self, wait):
         """The next sentence, or None after `wait` seconds of silence."""
+        bus.emit("state", value="listening")
         for _ in range(2):
             audio = self.listener.record(self.mic, wait)
             if audio is None:
@@ -155,6 +169,7 @@ class App:
                 text = self.hear(6)
         while text is not None:
             print(f"You:    {text}")
+            bus.emit("user", text=text)
             cmd = command(text)
             if cmd == "quit":
                 self.say([self.banter.special("goodbye")])

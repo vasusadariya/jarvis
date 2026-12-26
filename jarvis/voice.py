@@ -7,6 +7,7 @@ import threading
 import numpy as np
 
 from .config import MODELS
+from .hud import bus
 
 
 def speakable(text: str) -> str:
@@ -77,7 +78,10 @@ class NeuralVoice:
                 if stop.is_set():
                     out.abort()
                     return
-                out.write(samples[i:i + block].reshape(-1, 1))
+                part = samples[i:i + block]
+                if bus.watched:
+                    bus.level("voice", np.sqrt(np.mean(part ** 2)) * 5)
+                out.write(part.reshape(-1, 1))
             out.stop()  # waits for the last block
         finally:
             out.close()

@@ -1,5 +1,6 @@
 """python -m jarvis            talk to Jarvis
 python -m jarvis --text     type instead of talking
+python -m jarvis --no-hud   talk to Jarvis without the display
 python -m jarvis --check    test keys, models, mic and voice
 python -m jarvis --memory   show all saved notes and reminders
 python -m jarvis --forget-all   delete all of it"""
@@ -8,6 +9,29 @@ import os
 import sys
 
 from . import config
+from .hud import bus
+
+
+def open_display(cfg, brain):
+    """Start the display and give a window left open from last time a moment to reconnect."""
+    import threading
+    import time
+
+    from .hud import telemetry
+    if not bus.start(config.MEMORY.with_name("hud_token")):
+        print("  [the display is off: is another Jarvis running?]")
+        return
+    threading.Thread(target=telemetry, args=(brain.tools, cfg["you"].get("city", "")), daemon=True).start()
+    for _ in range(12):
+        if bus.watched:
+            return
+        time.sleep(0.25)
+    bus.show()
+    for _ in range(16):  # so that the greeting is seen as well as heard
+        if bus.watched:
+            time.sleep(1)
+            return
+        time.sleep(0.25)
 
 
 def build_brain(cfg):
@@ -158,6 +182,7 @@ def main():
     g.add_argument("--check", action="store_true")
     g.add_argument("--memory", action="store_true")
     g.add_argument("--forget-all", action="store_true")
+    g.add_argument("--no-hud", action="store_true")
     a = p.parse_args()
     cfg = config.load()
     try:
@@ -182,9 +207,12 @@ def main():
         mic = Mic(e.get("microphone"))
         try:
             brain = build_brain(cfg)
+            if not a.no_hud and cfg.get("hud", {}).get("enabled", True):
+                open_display(cfg, brain)
             App(cfg, mic, wake, listener, stt, voice, brain, Banter(cfg["you"]["address"]),
                 reminders=brain.tools.reminders).run()
         finally:
+            bus.stop()
             mic.close()
     except KeyboardInterrupt:
         print("\nGoodbye.")
