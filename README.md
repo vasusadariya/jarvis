@@ -1,0 +1,54 @@
+# Jarvis
+
+A personal voice assistant for macOS, in the spirit of Iron Man's JARVIS.
+
+"Hey Jarvis" -> your question -> spoken answer. Wake word, speech-to-text and voice run on the Mac. Only the text of the conversation goes to the LLM.
+
+## Setup (macOS, Apple Silicon)
+
+```bash
+brew install python@3.12
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env          # then add GEMINI_API_KEY
+python -m jarvis.download     # about 280 MB
+python -m jarvis --check
+python -m jarvis
+```
+
+`python -m jarvis --text` lets you type instead of talk.
+
+## Say
+
+- "Hey Jarvis", then your question. After an answer you have 6 seconds to reply without the wake word.
+- "Hey Jarvis" while he is speaking interrupts him.
+- "Never mind" or "thank you" ends the conversation. "Goodbye" quits.
+
+## What he can do
+
+- Open apps: "open Chrome"
+- Open websites and searches: "open github.com", "search YouTube for lo-fi music"
+- Volume: "volume to 30", "louder", "mute"
+- Battery: "how much battery is left?"
+- Weather: "will it rain tomorrow?" (home city is set in `config.toml`)
+
+He cannot delete files, send messages or run terminal commands.
+
+## Settings
+
+Everything is in `config.toml`: voice, wake sensitivity, and the list of LLMs tried in order. Any OpenAI-compatible API works as a new `[[brain.models]]` entry. After changing `voice.engine` or `ears.whisper`, run `python -m jarvis.download` again.
+
+## Privacy
+
+Google uses free-tier Gemini content to improve its products. Do not tell him passwords or private information. API keys live in `.env`, which git ignores.
+
+## Files
+
+`ears.py` mic, wake word, speech-to-text | `brain.py` LLMs and fallback | `voice.py` text-to-speech | `tools.py` Mac actions | `app.py` conversation loop
+
+Tests: `pip install pytest && python -m pytest`
+
+Weather data by [Open-Meteo](https://open-meteo.com/) (CC BY 4.0).
+
+The pretrained "Hey Jarvis" wake word model is licensed for non-commercial use.

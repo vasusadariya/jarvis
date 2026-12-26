@@ -1,0 +1,182 @@
+"""The LLM. Tries each configured free model in order until one answers."""
+import time
+from datetime import datetime
+
+import openai
+
+SYSTEM = """You are JARVIS, the personal AI assistant of one user. Address them as "{address}" now and then, not in every sentence.
+Manner: calm, precise, quietly witty, like a seasoned British butler who is also a brilliant engineer. Be honest: disagree politely when they are wrong, and say so when you are unsure.
+Your words are read aloud. Answer in one to three short spoken sentences unless asked for detail. Use plain sentences only: no markdown, lists, emoji, code blocks or URLs.
+The request came through speech recognition, so quietly allow for misheard words, and ask if it makes no sense.
+You can act only through your tools: open apps and websites, search in the browser, change the volume, read the battery, and get the weather. For such a request call the tool every time, even if you did the same thing earlier, and say it is done only after the tool reports success. If a tool returns an error, say so plainly.
+You cannot do anything else yet: no reading files or the screen, no email, calendar, reminders, or closing apps. For news, scores or prices, say you cannot look them up yourself and offer to open a search.
+Current local date and time: {now}."""
+
+
+MAX_STEPS = 5
+
+
+class BrainError(Exception):
+    """Every model failed. The message is safe to speak."""
+
+
+class Brain:
+    def __init__(self, models, address="sir", max_turns=10, log=print, tools=None):
+        self.models, self.address, self.max_turns, self.log = models, address, max_turns, log
+        self.tools = tools
+        self.used = []  # what the tools did for the current request
+        self.history = []
+        self.last = ""  # the model that answered most recently
+        self._rest = {}  # model name -> time when it may be tried again
+        self._clients = {m["name"]: openai.OpenAI(base_url=m["base_url"], api_key=m["api_key"],
+                                                  max_retries=0, timeout=m.get("timeout", 8)) for m in models}
+
+    def _messages(self, text):
+        now = datetime.now().strftime("%A %d %B %Y, %I:%M %p")
+        return [{"role": "system", "content": SYSTEM.format(address=self.address, now=now)},
+                *self.history[-2 * self.max_turns:], {"role": "user", "content": text}]
+
+    def reply(self, text):
+        """Yield the answer piece by piece, running tools on the way. Call remember() afterwards."""
+        if not self.models:
+            raise BrainError("I have no API key yet. Please add one to the dot env file.")
+        self.used = []
+        base = self._messages(text)
+        steps, owner = [], None  # tool messages so far, and the model that asked for them
+        for step in range(MAX_STEPS):
+            use_tools = self.tools is not None and step < MAX_STEPS - 1
+            result = yield from self._ask(base, steps, owner, use_tools)
+            if not result:
+                return
+            owner, said, calls = result
+            steps.append({"role": "assistant", "content": said or None, "tool_calls": calls})
+            for c in calls:
+                f = c["function"]
+                out = self.tools.call(f["name"], f["arguments"])
+                self.log(f"  [{f['name']} {f['arguments']} -> {out[:120]}]")
+                self.used.append(f"{f['name']} {f['arguments']}: {out}")
+                steps.append({"role": "tool", "tool_call_id": c["id"], "content": out})
+
+    def _ask(self, base, steps, owner, use_tools):
+        """One model turn. Yields text; returns (model, text, tool calls), or None when the answer is complete."""
+        reasons = []
+        ready = [m for m in self.models if self._rest.get(m["name"], 0) <= time.time()] or self.models
+        ready = sorted(ready, key=lambda m: m["name"] != owner)  # stay with the model that started the job
+        attempts = [(m, m["name"] != owner) for m in ready]
+        if steps and ready[0]["name"] == owner:
+            attempts.insert(1, (ready[0], True))  # same model again with the tool results as plain text
+        skip = None
+        for m, plain in attempts:
+            if m["name"] == skip:
+                continue
+            args = {"model": m["model"], "messages": self._with_steps(base, steps, plain), "stream": True}
+            if m.get("reasoning_effort"):
+                args["reasoning_effort"] = m["reasoning_effort"]
+            if use_tools:
+                args["tools"] = self.tools.specs
+            said, calls, self.last = "", [], m["name"]
+            try:
+                with self._clients[m["name"]].chat.completions.create(**args) as stream:
+                    for chunk in stream:
+                        delta = chunk.choices[0].delta if chunk.choices else None
+                        if delta is None:
+                            continue
+                        for tc in delta.tool_calls or []:
+                            self._collect(calls, tc)
+                        if delta.content:
+                            said += delta.content
+                            yield delta.content
+                if calls and use_tools:
+                    if said and not said[-1].isspace():
+                        yield " "
+                    return m["name"], said, calls
+                if said:
+                    return None
+                reasons.append("empty")
+                self.log(f"  [{m['name']} gave an empty reply, trying the next model]")
+            except Exception as e:  # the SDK raises several types, including raw network errors mid-stream
+                if said:
+                    self.log(f"  [{m['name']} was cut off: {type(e).__name__}]")
+                    yield " I'm afraid the connection dropped there."
+                    return None
+                kind = self._explain(e)
+                self.log(f"  [{m['name']} failed ({kind}): {str(e)[:160]}]")
+                if kind == "other" and steps and not plain:
+                    continue  # it disliked the tool messages, so the plain-text attempt comes next
+                reasons.append(kind)
+                skip = m["name"]
+                # Rest a limited model briefly; a wrong key or model name will not fix itself soon.
+                self._rest[m["name"]] = time.time() + {"limit": 30, "slow": 180, "busy": 180, "key": 600,
+                                                       "model": 600}.get(kind, 5)
+        if steps:
+            yield "That part is done, but I lost my train of thought before I could sum it up." \
+                if not all(": error" in u for u in self.used) else "I'm afraid that did not work."
+            return None
+        raise BrainError(self._summary(reasons))
+
+    @staticmethod
+    def _collect(calls, tc):
+        """Merge streamed tool call pieces. Some servers send every parallel call with index 0."""
+        i = tc.index if tc.index is not None else len(calls)
+        slot = next((c for c in reversed(calls) if c["_i"] == i), None)
+        if slot is None or (tc.id and slot["id"] and tc.id != slot["id"]):
+            slot = {"_i": i, "id": "", "type": "function", "function": {"name": "", "arguments": ""}}
+            calls.append(slot)
+        slot["id"] = tc.id or slot["id"] or f"call_{len(calls)}"
+        if tc.function:
+            slot["function"]["name"] += tc.function.name or ""
+            slot["function"]["arguments"] += tc.function.arguments or ""
+        slot.update(tc.model_extra or {})  # Gemini's thought signature must be sent back unchanged
+
+    def _with_steps(self, base, steps, plain):
+        if not steps:
+            return base
+        if plain:
+            # Another provider may reject these tool messages, so describe them in words instead.
+            done = "\n".join(self.used)
+            return [*base[:-1], {"role": "user", "content": f"{base[-1]['content']}\n\n[Tools already run for this "
+                                 f"request, do not run them again:\n{done}]"}]
+        clean = []
+        for s in steps:
+            if s.get("tool_calls"):
+                s = {**s, "tool_calls": [{k: v for k, v in c.items() if k != "_i"} for c in s["tool_calls"]]}
+            clean.append(s)
+        return [*base, *clean]
+
+    @staticmethod
+    def _explain(e):
+        if isinstance(e, openai.RateLimitError):
+            return "limit"
+        if isinstance(e, (openai.AuthenticationError, openai.PermissionDeniedError)):
+            return "key"
+        if isinstance(e, openai.BadRequestError) and "api key" in str(e).lower():
+            return "key"  # Gemini reports a wrong key as a 400
+        if isinstance(e, openai.NotFoundError):
+            return "model"
+        if isinstance(e, openai.APITimeoutError):
+            return "slow"
+        if isinstance(e, openai.InternalServerError):
+            return "busy"
+        if isinstance(e, openai.APIConnectionError):
+            return "network"
+        return "other"
+
+    @staticmethod
+    def _summary(reasons):
+        if reasons and all(r == "network" for r in reasons):
+            return "I cannot reach the internet at the moment."
+        if "limit" in reasons:
+            return "We have used up the free limit for now. Please try again in a minute."
+        if "key" in reasons:
+            return "My API key was rejected. Please check the dot env file."
+        if "slow" in reasons or "busy" in reasons:
+            return "The free models are overloaded at the moment. Please try again shortly."
+        return "None of my models answered. The terminal has the details."
+
+    def remember(self, question, answer):
+        if self.used:
+            question += "\n[Tools run: " + "; ".join(self.used) + "]"
+        if answer.strip():
+            self.history += [{"role": "user", "content": question},
+                             {"role": "assistant", "content": answer.strip()}]
+            self.history = self.history[-2 * self.max_turns:]

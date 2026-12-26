@@ -1,0 +1,123 @@
+"""Whole loop with the real speech models and synthetic audio in place of the microphone."""
+import time
+
+import numpy as np
+import pytest
+
+from jarvis.app import App
+from jarvis.config import MODELS, load
+from jarvis.ears import FRAME, RATE, Listener, Transcriber, WakeWord
+from jarvis.voice import NeuralVoice
+
+pytestmark = pytest.mark.skipif(not (MODELS / "hey_jarvis_v0.1.onnx").exists(), reason="models not downloaded")
+
+
+class Done(Exception):
+    pass
+
+
+class FakeMic:
+    """Plays queued speech, then silence. `inject` lets a test speak later."""
+
+    def __init__(self, audio):
+        self.audio, self.silent = audio, 0
+
+    def inject(self, audio):
+        self.audio = audio
+
+    def read(self):
+        if len(self.audio) >= FRAME:
+            f, self.audio, self.silent = self.audio[:FRAME], self.audio[FRAME:], 0
+            return f
+        self.silent += 1
+        if self.silent > 400:
+            raise Done
+        time.sleep(0.001)
+        return np.random.randint(-20, 20, FRAME).astype(np.int16)
+
+    def flush(self):
+        pass
+
+
+class SilentVoice:
+    def __init__(self, on_play=None):
+        self.said, self.stopped, self.on_play = [], False, on_play
+
+    def prepare(self, text):
+        return text
+
+    def play(self, text, stop):
+        self.said.append(text)
+        if self.on_play:
+            self.on_play(text)
+        self.stopped = stop.wait(8 if "long story" in text else 0.01) or self.stopped
+
+
+class FakeBrain:
+    def __init__(self, answer):
+        self.answer, self.asked, self.memory = answer, [], []
+
+    def reply(self, text):
+        self.asked.append(text)
+        yield self.answer
+
+    def remember(self, q, a):
+        self.memory.append((q, a))
+
+
+@pytest.fixture(scope="module")
+def speech():
+    tts = NeuralVoice("piper", 1.0)
+
+    def make(*texts, gap=0.3):
+        parts = [np.zeros(RATE, np.float32)]
+        for t in texts:
+            a, r = tts.prepare(t)
+            n = int(len(a) * RATE / r)
+            parts += [np.interp(np.arange(n) * r / RATE, np.arange(len(a)), a), np.zeros(int(gap * RATE))]
+        return (np.concatenate(parts) * 20000).astype(np.int16)
+    return make
+
+
+@pytest.fixture(scope="module")
+def parts():
+    return WakeWord(0.5), Listener(0.8), Transcriber("base.en")
+
+
+def run(mic, parts, voice, brain):
+    wake, listener, stt = parts
+    app = App(load(), mic, wake, listener, stt, voice, brain, chime=lambda: None)
+    try:
+        app.run()
+    except Done:
+        pass
+
+
+def test_question_and_answer(speech, parts):
+    mic, voice, brain = FakeMic(speech("Hey Jarvis.", "What is the capital of France?")), SilentVoice(), FakeBrain("Paris, sir.")
+    run(mic, parts, voice, brain)
+    assert len(brain.asked) == 1 and "capital of france" in brain.asked[0].lower()
+    assert "Paris, sir." in voice.said
+
+
+def test_ignores_speech_without_wake_word(speech, parts):
+    brain = FakeBrain("no")
+    run(FakeMic(speech("What is the capital of France? I would like to know about the weather.")), parts, SilentVoice(), brain)
+    assert brain.asked == []
+
+
+def test_interrupt(speech, parts):
+    mic = FakeMic(speech("Hey Jarvis.", "Tell me a story."))
+    cut = speech("Hey Jarvis.", "Goodbye.")
+    voice = SilentVoice(lambda t: mic.inject(cut) if "long story" in t else None)
+    run(mic, parts, voice, FakeBrain("This is a long story. It never ends."))
+    assert voice.stopped
+    assert voice.said[-1] == "Goodbye, sir."
+    assert "It never ends." not in voice.said
+
+
+def test_two_recordings_keep_their_first_word(speech, parts):
+    """The lead-in must be cut from the right place on the second recording too."""
+    _, listener, stt = parts
+    for q in ("What is the capital of France?", "How is the weather today?"):
+        assert stt.text(listener.record(FakeMic(speech(q)), 6)).lower().startswith(q.lower()[:12])

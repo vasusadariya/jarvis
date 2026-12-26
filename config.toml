@@ -1,0 +1,46 @@
+[you]
+address = "sir"          # how Jarvis addresses you
+city = "Surat"           # used when you ask for the weather without naming a place
+
+[voice]
+engine = "piper"         # piper (fast, British) | kokoro (more natural, much slower) | mac (built-in "Daniel")
+speed = 1.0
+
+[ears]
+wake_threshold = 0.15    # lower = wakes more easily, higher = fewer false wakes
+whisper = "base.en"      # base.en (light) | small.en (more accurate, about 636 MB download)
+end_silence = 0.8        # seconds of silence that end your sentence
+follow_up = 6            # seconds you can reply without saying "Hey Jarvis" (0 = off)
+interrupt = true         # say "Hey Jarvis" while he is talking to cut him off
+# microphone = "MacBook Air Microphone"   # uncomment to force one input device
+
+[brain]
+max_turns = 10           # past exchanges sent with each request
+
+# Tried from top to bottom. A provider is skipped when its key is missing.
+[[brain.models]]
+name = "Gemini Flash-Lite"
+base_url = "https://generativelanguage.googleapis.com/v1beta/openai/"
+key = "GEMINI_API_KEY"
+model = "gemini-3.5-flash-lite"
+reasoning_effort = "low"
+
+[[brain.models]]
+name = "Gemini Flash"
+base_url = "https://generativelanguage.googleapis.com/v1beta/openai/"
+key = "GEMINI_API_KEY"
+model = "gemini-3.8-flash"
+reasoning_effort = "low"
+
+[[brain.models]]
+name = "Groq"
+base_url = "https://api.groq.com/openai/v1"
+key = "GROQ_API_KEY"
+model = "openai/gpt-oss-120b"
+reasoning_effort = "low"
+
+[[brain.models]]
+name = "OpenRouter free"
+base_url = "https://openrouter.ai/api/v1"
+key = "OPENROUTER_API_KEY"
+model = "openrouter/free"
