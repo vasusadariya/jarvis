@@ -19,7 +19,7 @@ def speakable(text: str) -> str:
     return " ".join(text.split())
 
 
-_ABBR = re.compile(r"\b(?:Mr|Mrs|Ms|Dr|Prof|St|vs|etc|e\.g|i\.e|No)\.$", re.I)
+_ABBR = re.compile(r"\b(?:Mr|Mrs|Ms|Dr|Prof|St|vs|etc|e\.g|i\.e|[ap]\.m|No)\.$", re.I)
 
 
 def sentences(chunks):

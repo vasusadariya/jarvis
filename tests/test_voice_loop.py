@@ -62,6 +62,9 @@ class FakeBrain:
         self.asked.append(text)
         yield self.answer
 
+    def note_reminder(self, said):
+        self.memory.append(("reminder", said))
+
     def remember(self, q, a):
         self.memory.append((q, a))
 
@@ -85,9 +88,9 @@ def parts():
     return WakeWord(0.5), Listener(0.8), Transcriber("base.en")
 
 
-def run(mic, parts, voice, brain, banter=None):
+def run(mic, parts, voice, brain, banter=None, reminders=None):
     wake, listener, stt = parts
-    app = App(load(), mic, wake, listener, stt, voice, brain, banter or Banter("sir"), chime=lambda: None)
+    app = App(load(), mic, wake, listener, stt, voice, brain, banter or Banter("sir"), chime=lambda: None, reminders=reminders)
     try:
         app.run()
     except Done:
@@ -161,3 +164,20 @@ def test_long_background_talk_is_ignored_and_he_still_wakes(speech, parts, capsy
     run(FakeMic(speech(*talk, "Are you there, Jarvis?", gap=1.2)), parts, voice, brain, Named("sir"))
     assert voice.said.count("<line>") == 1 and brain.asked == []
     assert "report" not in capsys.readouterr().out  # overheard talk is never shown
+
+
+def test_reminder_is_spoken_and_can_be_answered(speech, parts, tmp_path, monkeypatch):
+    from datetime import datetime, timedelta
+
+    from jarvis import app
+    from jarvis.reminders import Reminders
+    shown = []
+    monkeypatch.setattr(app, "notify", shown.append)
+    r = Reminders(tmp_path / "r.db")
+    r.add("call Mum", datetime.now() + timedelta(seconds=0.2))
+    mic, brain = FakeMic(speech("The match starts at seven.")), FakeBrain("Done.")
+    again = speech("Remind me again in ten minutes.")
+    voice = SilentVoice(lambda t: mic.inject(again) if "call Mum" in t else None)
+    run(mic, parts, voice, brain, Named("sir"), r)
+    assert "A reminder: call Mum." in voice.said and len(shown) == 1 and r.all() == []
+    assert len(brain.asked) == 1 and "again in" in brain.asked[0].lower()

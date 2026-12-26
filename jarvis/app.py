@@ -3,9 +3,12 @@ import re
 import subprocess
 import sys
 import time
+from datetime import datetime, timedelta
 
 from .brain import BrainError
 from .ears import RATE, addressed, clean, wait_quiet
+from .reminders import spoken
+from .tools import notify
 from .voice import Speech
 
 LONGEST_CALL = 15 * RATE  # longer speech is a conversation or a video, not a request
@@ -30,6 +33,16 @@ def chime():
         subprocess.Popen(["afplay", "-v", "0.4", "/System/Library/Sounds/Tink.aiff"])
 
 
+def announcement(items, address):
+    """What to say for the reminders that are due, admitting it when they are late."""
+    parts = []
+    for _, text, due, _ in items:
+        late = datetime.now() - due > timedelta(minutes=2)
+        parts.append(f"You asked me to remind you {spoken(due)}, and I was not awake then: {text}." if late
+                     else f"A reminder: {text}." if "timer" not in text.lower() else f"{text[0].upper()}{text[1:]}.")
+    return f"Pardon me, {address}. " + " ".join(parts)
+
+
 def safe_reply(brain, text):
     """The brain's answer, with failures turned into something Jarvis can say."""
     try:
@@ -39,12 +52,12 @@ def safe_reply(brain, text):
 
 
 class App:
-    def __init__(self, cfg, mic, wake, listener, stt, voice, brain, banter, chime=chime):
+    def __init__(self, cfg, mic, wake, listener, stt, voice, brain, banter, chime=chime, reminders=None):
         self.ears = cfg["ears"]
         self.address = cfg["you"]["address"]
         self.mic, self.wake, self.listener, self.stt = mic, wake, listener, stt
         self.voice, self.brain, self.chime = voice, brain, chime
-        self.banter = banter
+        self.banter, self.reminders = banter, reminders
 
     def waiting(self):
         """True when Jarvis has asked a yes or no question."""
@@ -79,19 +92,35 @@ class App:
             print(f"  [{getattr(self.brain, 'last', 'model')} began answering after {first[0]:.1f}s]")
         return interrupted
 
+    def due(self):
+        return bool(self.reminders and self.reminders.ready())
+
+    def announce(self):
+        """Speak the reminders that are due and take a reply, such as 'again in ten minutes'. Returns False to quit."""
+        said = announcement(self.reminders.take(), self.address)
+        self.chime()
+        notify(said)
+        self.say([said])
+        self.brain.note_reminder(said)
+        wait_quiet(self.mic)
+        text = self.hear(8)
+        return self.conversation(text) if text else True
+
     def wait_for_call(self):
-        """Listen until someone talks to Jarvis. Returns what they said, "" if it was only his name.
+        """Listen until someone talks to Jarvis. Returns what they said, "" if it was only his name,
+        or None if a reminder is due.
         Speech that is not for him is dropped here: never printed, saved or sent anywhere."""
         self.wake.reset()
         if not self.ears.get("always_listen", True):
             while not self.wake.heard(self.mic.read()):
-                pass
+                if self.due():
+                    return None
             self.chime()
             return ""
         while True:
-            audio, woke = self.listener.overhear(self.mic, self.wake, self.chime)
+            audio, woke = self.listener.overhear(self.mic, self.wake, self.chime, self.due)
             if audio is None:
-                return ""
+                return "" if woke else None
             if not woke and len(audio) > LONGEST_CALL:
                 continue
             raw = self.stt.raw(audio)
@@ -151,6 +180,7 @@ class App:
         wait_quiet(self.mic)
         while True:
             print("\n(listening: say \"Jarvis\" and anything you like)")
-            if not self.conversation(self.wait_for_call()):
+            call = self.wait_for_call()
+            if not (self.announce() if call is None else self.conversation(call)):
                 return
             wait_quiet(self.mic)

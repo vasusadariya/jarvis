@@ -124,9 +124,10 @@ class Listener:
             if (not started and elapsed > wait) or elapsed > wait + self.max_seconds + 5:
                 return None
 
-    def overhear(self, mic, wake, on_wake):
+    def overhear(self, mic, wake, on_wake, stop=lambda: False):
         """Wait, for hours if need be, for the next sentence. Returns (audio, wake word heard).
-        Audio is None when the wake word came alone and the detector caught no sentence."""
+        Audio is None when the wake word came alone and the detector caught no sentence.
+        Returns (None, False) when stop() is true and nobody is speaking."""
         while True:
             self._vad.reset()
             buf, heard = np.zeros(0, dtype=np.float32), []
@@ -146,6 +147,8 @@ class Listener:
                     continue
                 if woke_at is not None and total - woke_at > RATE:
                     return None, True
+                if woke_at is None and stop():
+                    return None, False
                 while len(heard) > 2 * RATE // FRAME:  # silence is not kept
                     dropped += len(heard.pop(0))
 

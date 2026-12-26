@@ -1,7 +1,7 @@
 """python -m jarvis            talk to Jarvis
 python -m jarvis --text     type instead of talking
 python -m jarvis --check    test keys, models, mic and voice
-python -m jarvis --memory   show everything Jarvis has saved
+python -m jarvis --memory   show all saved notes and reminders
 python -m jarvis --forget-all   delete all of it"""
 import argparse
 import sys
@@ -12,17 +12,22 @@ from . import config
 def build_brain(cfg):
     from .brain import Brain
     from .memory import Memory
+    from .reminders import Reminders
     from .tools import Toolbox
     return Brain(config.usable_models(cfg), cfg["you"]["address"], cfg["brain"]["max_turns"],
-                 tools=Toolbox(cfg["you"].get("city", ""), Memory(config.MEMORY), cfg["you"]["address"]))
+                 tools=Toolbox(cfg["you"].get("city", ""), Memory(config.MEMORY), cfg["you"]["address"],
+                               Reminders(config.MEMORY)))
 
 
 def memory_command(erase):
+    from . import reminders
     from .memory import Memory, show
-    m = Memory(config.MEMORY)
-    print(show(m.all()) or "Nothing is saved.")
-    if erase and m.all():
+    m, r = Memory(config.MEMORY), reminders.Reminders(config.MEMORY)
+    print("Notes:\n" + (show(m.all()) or "none"))
+    print("Reminders:\n" + (reminders.show(r.all()) or "none"))
+    if erase and (m.all() or r.all()):
         if input("Delete all of this for good? Type yes: ").strip().lower() == "yes":
+            r.clear()
             m.clear()
             print("Deleted.")
         else:
@@ -30,12 +35,14 @@ def memory_command(erase):
 
 
 def text_mode(cfg):
-    from .app import closing_line, command, safe_reply
+    from .app import announcement, closing_line, command, safe_reply
     from .banter import Banter
     from .ears import addressed
     brain, banter = build_brain(cfg), Banter(cfg["you"]["address"])
     print("Type to Jarvis. Say 'goodbye' to leave.")
     while True:
+        if brain.tools.reminders.ready():
+            print("Jarvis:", announcement(brain.tools.reminders.take(), cfg["you"]["address"]))
         try:
             q = input("You:    ").strip()
         except EOFError:
@@ -157,7 +164,9 @@ def main():
         stt, voice = Transcriber(e["whisper"]), make_voice(cfg["voice"])
         mic = Mic(e.get("microphone"))
         try:
-            App(cfg, mic, wake, listener, stt, voice, build_brain(cfg), Banter(cfg["you"]["address"])).run()
+            brain = build_brain(cfg)
+            App(cfg, mic, wake, listener, stt, voice, brain, Banter(cfg["you"]["address"]),
+                reminders=brain.tools.reminders).run()
         finally:
             mic.close()
     except KeyboardInterrupt:

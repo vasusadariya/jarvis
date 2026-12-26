@@ -9,12 +9,15 @@ import plistlib
 import re
 import subprocess
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote_plus, urlparse
 
 import requests
 
 from .memory import SECRET, show
+from .reminders import REPEATS, next_time, spoken
+from .reminders import show as show_reminders
 
 APP_DIRS = [Path("/Applications"), Path("/Applications/Utilities"), Path("/System/Applications"),
             Path("/System/Applications/Utilities"), Path.home() / "Applications"]
@@ -144,6 +147,15 @@ def quit_app(name, bundle):
     return f"{name} is still open. It may be asking you to save something, or to give me permission."
 
 
+def notify(message):
+    """A banner on screen, in case the user is not in earshot."""
+    try:
+        run("osascript", "-e", "on run argv", "-e", 'display notification (item 1 of argv) with title "Jarvis"',
+            "-e", "end run", message, timeout=5)
+    except ToolError:
+        pass
+
+
 def join(items):
     return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
 
@@ -232,8 +244,8 @@ def text(description, **extra):
 
 
 class Toolbox:
-    def __init__(self, home_city="", memory=None, address="sir"):
-        self.memory, self.address = memory, address
+    def __init__(self, home_city="", memory=None, address="sir", reminders=None):
+        self.memory, self.address, self.reminders = memory, address, reminders
         self.pending = []  # (what to ask, function to run on yes)
         self._asked = 0.0
         self.forgot = False  # set when a fact was deleted, so the brain drops it from the chat too
@@ -255,6 +267,21 @@ class Toolbox:
             spec("get_weather", "Current weather and a three day forecast.",
                  city=text("Leave out for the user's home city")),
         ]
+        if reminders:
+            self._tools.update(set_reminder=self.set_reminder, list_reminders=self.list_reminders,
+                               cancel_reminder=self.cancel_reminder)
+            self.specs += [
+                spec("set_reminder", "Set a reminder, alarm or timer that you will speak aloud when it is due. Give either "
+                     "in_minutes or at.", ["message"],
+                     message=text("What to say, as a short phrase, e.g. 'call Mum', or 'your timer is up' for a timer"),
+                     in_minutes={"type": "number", "description": "For 'in 20 minutes' or timers. 0.5 is 30 seconds"},
+                     at=text("Local date and time as YYYY-MM-DD HH:MM, 24 hour. For a bare time such as 8, use the next "
+                             "sensible one after now"),
+                     repeat=text("Only if the user asks for it to repeat", enum=list(REPEATS))),
+                spec("list_reminders", "All upcoming reminders and timers."),
+                spec("cancel_reminder", "Cancel one reminder. Find its number with list_reminders first.", ["number"],
+                     number={"type": "integer", "description": "The reminder's number"}),
+            ]
         if memory:
             self._tools.update(remember=self.remember, recall=self.recall, forget=self.forget)
             self.specs += [
@@ -328,6 +355,41 @@ class Toolbox:
             left = [r for r in results if not r.endswith("is closed.")]
             return " ".join(left) or "All closed."
         return self.ask(f"close {join(names)}", close)
+
+    # --- reminders ---
+
+    def set_reminder(self, message, in_minutes=None, at=None, repeat=None):
+        now = datetime.now()
+        if not message.strip():
+            raise ToolError("ask what the reminder is for")
+        if repeat is not None and repeat not in REPEATS:
+            raise ToolError(f"repeat must be one of {', '.join(REPEATS)}")
+        if in_minutes is not None:
+            if not 0 < float(in_minutes) <= 60 * 24 * 366:
+                raise ToolError("in_minutes must be more than 0 and at most a year")
+            due = now + timedelta(minutes=float(in_minutes))
+        elif at:
+            try:
+                due = datetime.fromisoformat(at).replace(tzinfo=None)
+            except ValueError:
+                raise ToolError("at must look like 2027-01-31 20:00") from None
+            if repeat:
+                due = next_time(due, repeat, now)
+            elif due <= now:
+                raise ToolError(f"that time has already passed. It is now {now:%Y-%m-%d %H:%M}")
+        else:
+            raise ToolError("ask when")
+        self.reminders.add(message.strip().rstrip("."), due, repeat)
+        return f"set: '{message}' {spoken(due)}{f', repeating {repeat}' if repeat else ''}"
+
+    def list_reminders(self):
+        return show_reminders(self.reminders.all()) or "there are no reminders"
+
+    def cancel_reminder(self, number):
+        gone = self.reminders.cancel(number)
+        if not gone:
+            raise ToolError(f"there is no reminder number {number}. Use list_reminders to find it")
+        return f"cancelled: {gone}"
 
     # --- memory ---
 
