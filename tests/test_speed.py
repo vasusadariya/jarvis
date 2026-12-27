@@ -290,3 +290,24 @@ def test_thinking_ahead_does_nothing_by_itself(api, box):
     assert box.ran == []
     b.forget_ahead()
     assert timed(b, "make the sound a third")[0] == "Volume at 30 percent." and len(seen) == 2
+
+
+def test_small_noises_do_not_end_the_conversation():
+    from jarvis.app import App
+
+    class Ears:
+        def __init__(self, sounds):
+            self.sounds, self.waits = list(sounds), []
+
+        def record(self, mic, wait, patience=None):
+            self.waits.append(wait)
+            return self.sounds.pop(0) if self.sounds else None
+
+    app = App.__new__(App)
+    app.mic, app._heard, app._ended = None, (0, ""), None
+    app.understood = lambda audio: audio
+    app.listener = Ears(["[BLANK_AUDIO]", "(clicking)", "[noise]", "Open Notes."])
+    assert app.hear(6) == "Open Notes."
+    assert app.listener.waits == sorted(app.listener.waits, reverse=True) and app.listener.waits[0] <= 6  # one shared time limit
+    app.listener = Ears(["[noise]"] * 3)
+    assert app.hear(6) is None

@@ -326,14 +326,15 @@ class App:
     def hear(self, wait):
         """The next sentence, or None after `wait` seconds of silence."""
         bus.emit("state", value="listening")
-        for _ in range(2):
-            audio = self.listener.record(self.mic, wait, self.patience)
+        until = time.time() + wait
+        while (left := until - time.time()) > 0:
+            audio = self.listener.record(self.mic, left, self.patience)
             if audio is None:
                 return None
             text = clean(self.understood(audio))
             if text:
                 return text
-            print("  [only noise heard]")
+            # A cough or a click: it must not use up the user's time to answer.
         return None
 
     def conversation(self, text):
