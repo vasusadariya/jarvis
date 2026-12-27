@@ -10,6 +10,8 @@ from .hud import bus
 
 RATE = 16000
 FRAME = 1280  # 80 ms, the size the wake word model expects
+QUICK = 0.3  # seconds of silence after which he takes a first look at what was said
+TAIL = int(0.12 * RATE)
 LEAD_IN = int(0.3 * RATE)  # audio kept from just before speech was detected
 NOISE = {"the", "a", "you", "uh", "um", "hmm", "oh", "so", "and", "i", "bye"}  # what Whisper invents from noise
 
@@ -89,11 +91,11 @@ class Listener:
 
     def __init__(self, end_silence, max_seconds=30):
         import sherpa_onnx
-        self.max_seconds = max_seconds
+        self.max_seconds, self.end_silence = max_seconds, end_silence
         c = sherpa_onnx.VadModelConfig()
         c.silero_vad.model = str(MODELS / "silero_vad.onnx")
-        c.silero_vad.min_silence_duration = end_silence
-        c.silero_vad.min_speech_duration = 0.2
+        c.silero_vad.min_silence_duration = min(QUICK, end_silence)
+        c.silero_vad.min_speech_duration = 0.1
         c.silero_vad.max_speech_duration = max_seconds
         c.sample_rate = RATE
         self._vad = sherpa_onnx.VoiceActivityDetector(c, buffer_size_in_seconds=60)
@@ -106,14 +108,35 @@ class Listener:
             buf = buf[self._window:]
         return buf
 
-    def _cut(self, heard, offset=0):
-        """The finished sentence, taken from the recorded frames."""
-        seg = self._vad.front
-        # The detector clips soft first sounds, so take a little extra from before it.
-        start = seg.start - offset
-        return np.concatenate(heard)[max(0, start - LEAD_IN):start + len(seg.samples)]
+    def _settle(self, mic, heard, buf, dropped, patience, on_frame=None):
+        """Called when speech has paused. Waits just long enough to be sure that the user has finished, and returns the audio.
+        patience(audio) says how many seconds of silence this sentence needs: few if it is clearly complete, more if it trails off."""
+        start = None
+        while True:
+            while not self._vad.empty():
+                seg = self._vad.front
+                if start is None:
+                    # The detector clips soft first sounds, so take a little extra from before it.
+                    start = max(0, seg.start - dropped - LEAD_IN)
+                end = seg.start - dropped + len(seg.samples)
+                self._vad.pop()
+            sound = np.concatenate(heard)
+            audio = sound[start:end + TAIL]
+            if len(audio) >= self.max_seconds * RATE:
+                return audio
+            need = (patience(audio) if patience else self.end_silence) * RATE
+            total = len(sound)
+            while self._vad.empty() and (total - end < need or self._vad.is_speech_detected()):
+                frame = mic.read()
+                if on_frame:
+                    on_frame(frame)
+                total += len(frame)
+                heard.append(frame.astype(np.float32) / 32768)
+                buf = self._feed(np.concatenate([buf, heard[-1]]))
+            if self._vad.empty():
+                return audio
 
-    def record(self, mic, wait):
+    def record(self, mic, wait, patience=None):
         """Audio of the next sentence, or None if nobody speaks within `wait` seconds."""
         self._vad.reset()
         buf, heard = np.zeros(0, dtype=np.float32), []
@@ -124,12 +147,12 @@ class Listener:
             heard.append(frame.astype(np.float32) / 32768)
             buf = self._feed(np.concatenate([buf, heard[-1]]))
             if not self._vad.empty():
-                return self._cut(heard)
+                return self._settle(mic, heard, buf, 0, patience)
             started = started or self._vad.is_speech_detected()
             if (not started and elapsed > wait) or elapsed > wait + self.max_seconds + 5:
                 return None
 
-    def overhear(self, mic, wake, on_wake, stop=lambda: False):
+    def overhear(self, mic, wake, on_wake, stop=lambda: False, patience=None):
         """Wait, for hours if need be, for the next sentence. Returns (audio, wake word heard).
         Audio is None when the wake word came alone and the detector caught no sentence.
         Returns (None, False) when stop() is true and nobody is speaking."""
@@ -137,22 +160,26 @@ class Listener:
             self._vad.reset()
             buf, heard = np.zeros(0, dtype=np.float32), []
             total = dropped = 0
-            woke_at = None
-            while woke_at is not None or total < 600 * RATE:  # start afresh now and then, so counters stay small
+            woke = []
+
+            def listen(frame):
+                if not woke and wake.heard(frame):
+                    woke.append(total)
+                    on_wake()
+            while woke or total < 600 * RATE:  # start afresh now and then, so counters stay small
                 frame = mic.read()
                 total += len(frame)
-                if woke_at is None and wake.heard(frame):
-                    woke_at = total
-                    on_wake()
+                listen(frame)
                 heard.append(frame.astype(np.float32) / 32768)
                 buf = self._feed(np.concatenate([buf, heard[-1]]))
                 if not self._vad.empty():
-                    return self._cut(heard, dropped), woke_at is not None
+                    audio = self._settle(mic, heard, buf, dropped, patience and (lambda a: patience(a, bool(woke))), listen)
+                    return audio, bool(woke)
                 if self._vad.is_speech_detected():
                     continue
-                if woke_at is not None and total - woke_at > RATE:
+                if woke and total - woke[0] > RATE:
                     return None, True
-                if woke_at is None and stop():
+                if not woke and stop():
                     return None, False
                 while len(heard) > 2 * RATE // FRAME:  # silence is not kept
                     dropped += len(heard.pop(0))

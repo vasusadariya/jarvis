@@ -3,6 +3,7 @@ import queue
 import re
 import subprocess
 import threading
+import time
 
 import numpy as np
 
@@ -23,11 +24,18 @@ def speakable(text: str) -> str:
 _ABBR = re.compile(r"\b(?:Mr|Mrs|Ms|Dr|Prof|St|vs|etc|e\.g|i\.e|[ap]\.m|No)\.$", re.I)
 
 
-def sentences(chunks):
-    """Turn a stream of text pieces into whole sentences."""
-    buf = ""
+def sentences(chunks, quick=False):
+    """Turn a stream of text pieces into whole sentences. With quick, the first piece may be just an opening clause,
+    so that he starts speaking while the rest is still being written."""
+    buf, first = "", quick
     for c in chunks:
         buf += c
+        if first:
+            # Only where enough follows, so that a closing ", sir" is never left on its own.
+            m = re.match(r"[^.!?\n]{16,}?[a-z\d][,;:]\s(?=[^\s.!?]+ [^\s.!?]+ \S)", buf)
+            if m:
+                yield m[0].strip()
+                buf, first = buf[m.end():], False
         start = 0
         for m in re.finditer(r"[.!?][\"')\]]*\s+|\n+", buf):
             piece = buf[start:m.end()].strip()
@@ -35,6 +43,7 @@ def sentences(chunks):
                 continue
             if piece:
                 yield piece
+                first = False
             start = m.end()
         buf = buf[start:]
     if buf.strip():
@@ -76,6 +85,8 @@ class NeuralVoice:
                 model=str(d / model), tokens=str(d / "tokens.txt"), data_dir=str(d / "espeak-ng-data")))
         self._tts = s.OfflineTts(s.OfflineTtsConfig(model=m))
         self._lock = threading.Lock()
+        self._wanted = 0.0  # when he last had something real to say or hear
+        self._closed = False
         self._ready = {}  # sentences made in advance, as small whole numbers to save memory
 
     def rehearse(self, lines):
@@ -85,15 +96,29 @@ class NeuralVoice:
 
         def work():
             for line in lines:
-                for s in sentences([line]):
+                for s in sentences([line], quick=True):
                     s = speakable(s)
+                    while time.time() - self._wanted < 4 and not self._closed:
+                        time.sleep(0.2)  # real speech goes first
+                    if self._closed:
+                        return
                     if s not in self._ready:
-                        x, rate = self.prepare(s)
-                        self._ready[s] = ((x * 32767).astype(np.int16), rate)
-                        threading.Event().wait(0.1)  # let real speech go first
+                        self._make(s)
         threading.Thread(target=work, daemon=True).start()
 
+    def rest(self):
+        """Stop working in the background for a moment, because the user is speaking."""
+        self._wanted = time.time()
+
+    def close(self):
+        self._closed = True
+        self._lock.acquire(timeout=3)  # let the line being made finish, or the model complains on the way out
+
     def prepare(self, text):
+        self.rest()
+        return self._make(text)
+
+    def _make(self, text):
         if text in self._ready:
             x, rate = self._ready[text]
             return x.astype(np.float32) / 32767, rate
@@ -114,6 +139,10 @@ class NeuralVoice:
             x = fftconvolve(x, self._room[a.sample_rate]).astype(np.float32)
         if len(x):  # some voices are recorded far more quietly than others
             x *= min(5.0, 0.8 / max(1e-4, float(np.abs(x).max())))
+        if self.engine in ("supertonic", "kokoro") and len(text) < 60:  # he may well say it again
+            if len(self._ready) > 400:
+                self._ready.pop(next(iter(self._ready)))
+            self._ready[text] = ((x * 32767).astype(np.int16), a.sample_rate)
         return x, a.sample_rate
 
     def play(self, clip, stop):
@@ -176,7 +205,7 @@ class Speech:
 
     def _prepare(self, pieces):
         try:
-            for s in sentences(pieces):
+            for s in sentences(pieces, quick=True):
                 if self._stop.is_set():
                     break
                 aloud = speakable(s)

@@ -10,13 +10,13 @@ speed = 1.1
 [ears]
 wake_threshold = 0.15    # lower = wakes more easily, higher = fewer false wakes
 whisper = "base.en"      # base.en (light) | small.en (more accurate, about 636 MB download)
-end_silence = 0.8        # seconds of silence that end your sentence
+end_silence = 0.7        # seconds of silence that end an unusual sentence; clear requests need only 0.3
 follow_up = 6            # seconds you can reply without saying "Hey Jarvis" (0 = off)
 interrupt = true         # say "Hey Jarvis" while he is talking to cut him off
 # microphone = "MacBook Air Microphone"   # uncomment to force one input device
 
 [brain]
-max_turns = 10           # past exchanges sent with each request
+max_turns = 8            # past exchanges sent with each request
 
 # Tried from top to bottom. A provider is skipped when its key is missing.
 [[brain.models]]
@@ -24,7 +24,7 @@ name = "Gemini Flash-Lite"
 base_url = "https://generativelanguage.googleapis.com/v1beta/openai/"
 key = "GEMINI_API_KEY"
 model = "gemini-3.5-flash-lite"
-reasoning_effort = "low"
+reasoning_effort = "minimal"   # the least thinking, so the quickest answers
 
 [[brain.models]]
 name = "Gemini Flash"

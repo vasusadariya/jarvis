@@ -12,6 +12,9 @@ html,body{height:100%;overflow:hidden;background:var(--ink);color:var(--ice);cur
   font-family:"DIN Alternate","Avenir Next Condensed","Bahnschrift","Roboto Condensed","Arial Narrow",sans-serif}
 body{background:radial-gradient(ellipse at 50% 46%,#07263f 0,#04142a 38%,var(--ink) 78%)}
 canvas{position:fixed;inset:0;width:100%;height:100%}
+#orb{inset:auto;left:0;top:0;pointer-events:none;will-change:transform}
+#veil{position:fixed;inset:0;pointer-events:none;z-index:9;background:repeating-linear-gradient(0deg,rgba(120,210,255,.022) 0 1px,transparent 1px 3px),radial-gradient(ellipse at center,transparent 62%,rgba(0,4,12,.3))}
+#stage{position:fixed;inset:0;transition:transform .5s ease-out}
 .side{position:fixed;top:4vh;bottom:4vh;width:min(23vw,310px);display:flex;flex-direction:column;gap:2.4vh}
 #left{left:2.6vw;transform:perspective(1100px) rotateY(13deg);transform-origin:left}
 #right{right:2.6vw;transform:perspective(1100px) rotateY(-13deg);transform-origin:right}
@@ -40,11 +43,13 @@ li:first-child{border:0;padding-top:0}li span{display:block;font-size:13px;color
 #log{font-size:14px;color:var(--soft);line-height:1.6;overflow:hidden}
 #log div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;animation:slip .4s ease-out}
 #log .bad{color:var(--warn)}@keyframes slip{from{opacity:0;transform:translateX(-14px)}}
+#speed{float:right;color:var(--ice);font-variant-numeric:tabular-nums}
 #logs{flex:1;min-height:90px;overflow:hidden}
 #talk{position:fixed;left:50%;bottom:5vh;transform:translateX(-50%);width:min(48vw,760px);text-align:center;min-height:104px;
   display:flex;flex-direction:column;justify-content:flex-end;gap:9px}
+#said span{animation:rise .35s ease-out backwards}@keyframes rise{from{opacity:0;filter:blur(6px);transform:translateY(8px)}}#said span{display:inline-block;white-space:pre}
 #you{font-size:18px;color:var(--cyan);min-height:22px}
-#said{font-size:clamp(21px,2vw,30px);line-height:1.25;text-shadow:0 0 22px rgba(92,212,255,.55);text-wrap:balance}
+#said{font-size:clamp(21px,2vw,30px);line-height:1.28;text-shadow:0 0 22px rgba(92,212,255,.55);text-wrap:balance}
 #mode{position:fixed;left:50%;top:4vh;transform:translateX(-50%);font-size:19px;color:var(--ice);text-align:center}
 #shot{position:fixed;left:50%;top:46%;width:min(46vw,740px);transform:translate(-50%,-50%) scale(.72);opacity:0;pointer-events:none;
   overflow:hidden;transition:opacity .45s,transform .7s cubic-bezier(.2,.9,.2,1);outline:1px solid var(--cyan);outline-offset:7px;
@@ -56,9 +61,9 @@ li:first-child{border:0;padding-top:0}li span{display:block;font-size:13px;color
 #shot::after{content:"";position:absolute;left:0;right:0;height:26%;top:-26%;z-index:2;
   background:linear-gradient(transparent,rgba(92,212,255,.4));border-bottom:2px solid var(--ice)}
 #shot.on::after{animation:sweep 1.5s linear infinite}@keyframes sweep{to{top:100%}}
-#card{position:fixed;left:50%;top:61%;transform:translate(-50%,-38%) scale(.86);width:min(44vw,640px);padding:22px 28px 24px;opacity:0;pointer-events:none;
-  transition:opacity .4s,transform .65s cubic-bezier(.2,.9,.2,1);background:linear-gradient(160deg,rgba(28,134,216,.2),rgba(4,20,42,.72))}
-#card.on{opacity:1;transform:translate(-50%,-50%) scale(1)}
+#card{position:fixed;left:50%;top:61%;clip-path:inset(0 50% 0 50%);transform:translate(-50%,-46%) scale(.96);width:min(44vw,640px);padding:22px 28px 24px;opacity:0;pointer-events:none;
+  transition:opacity .3s,clip-path .55s cubic-bezier(.2,.9,.2,1),transform .55s cubic-bezier(.2,.9,.2,1);background:linear-gradient(160deg,rgba(28,134,216,.2),rgba(4,20,42,.72))}
+#card.on{opacity:1;clip-path:inset(0 0 0 0);transform:translate(-50%,-50%) scale(1)}
 #card::before,#card::after{content:"";position:absolute;width:34px;height:34px;border:2px solid var(--cyan)}
 #card::before{left:0;top:0;border-right:0;border-bottom:0}#card::after{right:0;bottom:0;border-left:0;border-top:0}
 #card h3{font-size:24px;font-weight:600;color:var(--cyan)}
@@ -81,9 +86,9 @@ body{transition:background .6s}
 </style>
 </head>
 <body>
-<canvas id="c"></canvas>
+<canvas id="c"></canvas><canvas id="orb"></canvas>
 <div id="mode"><div id="word" role="status"></div><div id="count"></div><div id="tasks"></div></div>
-<section class="side" id="left">
+<div id="stage"><section class="side" id="left">
   <div class="panel" style="--i:0"><h2>This Mac</h2>
     <div class="row" id="cpu">Processor<div class="bar"><i></i></div><b>–</b></div>
     <div class="row" id="memory">Memory<div class="bar"><i></i></div><b>–</b></div>
@@ -91,13 +96,15 @@ body{transition:background .6s}
     <div class="row" id="battery">Battery<div class="bar"><i></i></div><b>–</b></div></div>
   <div class="panel" style="--i:1"><h2>Network</h2><canvas id="net"></canvas>
     <div class="pair"><span id="down">Down –</span><span id="up">Up –</span></div></div>
-  <div class="panel" id="logs" style="--i:2"><h2>Actions</h2><div id="log"></div></div>
+  <div class="panel" id="logs" style="--i:2"><h2>Actions<span id="speed"></span></h2><div id="log"></div></div>
 </section>
 <section class="side" id="right">
   <div class="panel" style="--i:0"><div id="clock"></div><div id="date"></div></div>
   <div class="panel" style="--i:1"><h2 id="place">Weather</h2><div id="temp">–</div><div id="sky"></div></div>
   <div class="panel" style="--i:2"><h2>Reminders</h2><ul id="agenda" style="padding:0"><li>None set</li></ul></div>
 </section>
+</div>
+<div id="veil"></div>
 <div id="card" aria-live="polite"></div>
 <div id="shot"><img alt=""></div>
 <div id="talk"><div id="you"></div><div id="said"></div></div>
@@ -105,6 +112,7 @@ body{transition:background .6s}
 const $ = id => document.getElementById(id), cv = $('c'), g = cv.getContext('2d');
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let W, H, R, cx, cy, floor;
+const tilt = {x: 0, y: 0};
 let state = 'offline', born = performance.now(), changed = 0, level = 0, target = 0, heardLevel = 0;
 const mix = {listen: 0, think: 0, speak: 0, scan: 0, off: 1};   // each eases from 0 to 1 as the state changes
 const bars = new Float32Array(96), TAU = Math.PI * 2, spin = [0, 0, 0, 0, 0];
@@ -127,7 +135,7 @@ function size() {
     f.strokeStyle = l; f.beginPath(); f.moveTo(cx + i * 26, top); f.lineTo(cx + i * 170, H); f.stroke();
   }
 }
-addEventListener('resize', size); size();
+addEventListener('resize', () => { size(); orb.size(); }); size();
 
 const ease = x => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3);
 function arc(r, from, to, width, color) { g.beginPath(); g.arc(0, 0, r, from, to); g.lineWidth = width; g.strokeStyle = color; g.stroke(); }
@@ -138,11 +146,12 @@ function ticks(r, n, len, every, a, part) {
   g.stroke();
 }
 
-let last = performance.now(), frame = 0;
+let last = performance.now();
 function draw(now) {
   requestAnimationFrame(draw);
-  // Half the frames while nobody is talking, to keep the Mac cool.
-  if (state === 'standby' && now - born > 4000 && now - changed > 1500 && ++frame % 2) return;
+  // Far fewer frames while nothing is happening, to keep the Mac cool. The browser draws none at all while the window is hidden.
+  const quiet = (state === 'standby' || state === 'offline') && now - born > 5000 && now - changed > 1500 && !focused;
+  if (now - last < (quiet ? 48 : 15)) return;
   const dt = Math.min(.05, (now - last) / 1000), t = now / 1000; last = now;
   const want = {listen: state === 'listening', think: state === 'thinking', speak: state === 'speaking', scan: scanning, off: state === 'offline'};
   for (const k in mix) mix[k] += ((want[k] ? 1 : 0) - mix[k]) * Math.min(1, dt * 6);
@@ -161,7 +170,7 @@ function draw(now) {
 
   g.save(); g.translate(cx, cy - focus * H * .255); g.scale(1 - focus * .5, 1 - focus * .5); g.globalCompositeOperation = 'lighter';
   const halo = g.createRadialGradient(0, 0, 0, 0, 0, R * 1.7);
-  halo.addColorStop(0, blue((.2 + level * .4) * lit)); halo.addColorStop(.35, mid((.17 + level * .15) * lit)); halo.addColorStop(1, mid(0));
+  halo.addColorStop(0, blue((.13 + level * .3) * lit)); halo.addColorStop(.35, mid((.17 + level * .15) * lit)); halo.addColorStop(1, mid(0));
   g.fillStyle = halo; g.beginPath(); g.arc(0, 0, R * 1.7, 0, TAU); g.fill();
 
   const speed = calm ? 0 : (.6 + shown.cpu / 45 + mix.think * 5 + mix.listen * .6) * (1 - mix.off * .9);
@@ -196,19 +205,13 @@ function draw(now) {
     const m = Math.min(i, 96 - i) / 48, wave = Math.abs(Math.sin(m * 9 + t * 7) * .6 + Math.sin(m * 23 - t * 11) * .4);
     const goal = level * (.25 + wave) + .02 + mix.think * .07 * (1 + Math.sin(t * 8 + i * .4));
     bars[i] += (goal - bars[i]) * Math.min(1, dt * 20);
-    const a = i / 96 * TAU - Math.PI / 2, len = bars[i] * R * .42 * open, dir = 1 - 2 * mix.listen, c = Math.cos(a), s = Math.sin(a);
+    const a = i / 96 * TAU - Math.PI / 2, len = Math.min(.24, bars[i] * .42) * R * open, dir = 1 - 2 * mix.listen, c = Math.cos(a), s = Math.sin(a);
     g.beginPath(); g.moveTo(c * base, s * base); g.lineTo(c * (base + dir * len + 2), s * (base + dir * len + 2));
     g.lineWidth = R * .017; g.strokeStyle = (i % 4 ? blue : ice)((.4 + bars[i] * .6) * lit); g.stroke();
   }
   // Inner machinery
   g.save(); g.scale(pulse, pulse);
   g.save(); g.rotate(spin[2]); for (let i = 0; i < 12; i++) arc(R * .63, i * TAU / 12, i * TAU / 12 + TAU / 12 * .66 * open, R * .055, blue((.14 + (i < Math.ceil(shown.cpu / 100 * 12) ? .5 : 0) + level * .25) * lit)); g.restore();
-  g.save(); g.rotate(spin[3]); glow(R * .5, 0, TAU * .3 * open, 2, .85 * lit); glow(R * .5, Math.PI, Math.PI + TAU * .3 * open, 2, .85 * lit); g.restore();
-  ticks(R * .4, 60, 4, 5, .55 * lit, open);
-  arc(R * .36, 0, TAU * open, 1.2, ice(.7 * lit));
-  const heart = g.createRadialGradient(0, 0, 0, 0, 0, R * .36), hot = (.5 + level * .5 + mix.think * .15 * Math.sin(t * 10)) * lit;
-  heart.addColorStop(0, ice(Math.min(1, hot * 1.3))); heart.addColorStop(.3, blue(hot * .75)); heart.addColorStop(1, mid(.05));
-  g.fillStyle = heart; g.beginPath(); g.arc(0, 0, R * .36, 0, TAU); g.fill();
   g.restore();
   // A ripple whenever the state changes
   const since = (now - changed) / 900; if (since < 1 && !calm) arc(R * (.4 + 1.3 * ease(since)), 0, TAU, 2.5 * (1 - since), ice(.65 * (1 - since)));
@@ -216,8 +219,56 @@ function draw(now) {
   if (W > 900 && focus < .3) { g.strokeStyle = blue(.32 * lit); g.lineWidth = 1; for (const s of [-1, 1]) { const x = R * 1.36, e = x + (W / 2 - Math.min(W * .23, 310) - W * .035 - x) * ease((now - born - 900) / 900);
     g.beginPath(); g.moveTo(s * x, 0); g.lineTo(s * Math.max(x, e - 30), 0); if (e > x + 30) g.lineTo(s * e, -26); g.stroke(); g.fillStyle = ice(.8 * lit); g.fillRect(s * x - 2, -2, 4, 4); } }
   g.restore();
+  orb.draw(t, lit, open, near);
 }
-requestAnimationFrame(draw);
+
+// The core: a lattice of points and struts in 3D, drawn by the graphics chip. It breathes at rest, swells with his voice,
+// tightens while he listens, whirls while he thinks and gathers itself out of scattered points when he starts.
+const orb = (() => {
+  const c = $('orb'), gl = c.getContext('webgl', {alpha: true, antialias: true, premultipliedAlpha: true, powerPreference: 'low-power'});
+  const plain = {size() {}, draw() {   // no graphics chip: a plain glow
+    const h = g.createRadialGradient(cx, cy, 0, cx, cy, R * .5); h.addColorStop(0, ice(.6 + level * .4)); h.addColorStop(.4, blue(.4)); h.addColorStop(1, mid(0)); g.fillStyle = h; g.beginPath(); g.arc(cx, cy, R * .5, 0, TAU); g.fill(); }};
+  if (!gl) return plain;
+  const vs = `attribute vec4 p; uniform float t, lvl, think, hear, made, px, r; uniform vec2 rot; varying float v;
+    float n(vec3 q){ return sin(q.x*3.1+t*1.3)*sin(q.y*2.7-t*1.1)*sin(q.z*3.3+t*.9) + .5*sin(q.x*6.3-t*2.1)*sin(q.y*5.9+t*1.7); }
+    void main(){ vec3 q = p.xyz; float a = rot.x + think * q.y * 1.6 * sin(t * 1.7), b = rot.y;
+      float k = 1. + n(q) * (.045 + lvl * .34 + think * .1) - hear * .1 * (.5 + .5 * sin(t * 5. - length(q.xy) * 6.));
+      q *= k * mix(2.6 + p.w * 2.2, 1., made);
+      q.xz = mat2(cos(a), sin(a), -sin(a), cos(a)) * q.xz; q.yz = mat2(cos(b), sin(b), -sin(b), cos(b)) * q.yz;
+      float z = 1. / (2.7 - q.z); v = clamp((q.z + 1.15) * .48, .06, 1.) * mix(.25, 1., made);
+      gl_Position = vec4(q.xy * z * 2.35 * r, 0., 1.); gl_PointSize = px * (1.1 + p.w * 1.6 + lvl * 1.6) * z * 2.6; }`;
+  const fs = `precision mediump float; varying float v; uniform vec3 near, far; uniform float lit, isdot, loud;
+    void main(){ float a = 1.; if (isdot > .5) { float d = length(gl_PointCoord - .5); a = smoothstep(.5, .08, d); }
+      a *= v * lit * (isdot > .5 ? .95 : .16 + loud * .22); gl_FragColor = vec4(mix(far, near, v * v) * a, a * .35); }`;
+  const prog = gl.createProgram(); for (const [k, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const h = gl.createShader(k); gl.shaderSource(h, src); gl.compileShader(h);
+    if (!gl.getShaderParameter(h, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(h)); gl.attachShader(prog, h); }
+  gl.linkProgram(prog); if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { console.error(gl.getProgramInfoLog(prog)); return plain; } gl.useProgram(prog);
+  // Points spread evenly over the sphere, an inner shell, and the struts of a geodesic dome.
+  const pts = []; const spread = (n, rad) => { for (let i = 0; i < n; i++) { const y = 1 - 2 * (i + .5) / n, q = Math.sqrt(1 - y * y), a = i * 2.399963; pts.push(Math.cos(a) * q * rad, y * rad, Math.sin(a) * q * rad, Math.random()); } };
+  spread(1500, 1); spread(420, .55); const dots = pts.length / 4;
+  const f = (1 + Math.sqrt(5)) / 2, u = v => { const l = Math.hypot(...v); return v.map(x => x / l); };
+  let V = [[-1, f, 0], [1, f, 0], [-1, -f, 0], [1, -f, 0], [0, -1, f], [0, 1, f], [0, -1, -f], [0, 1, -f], [f, 0, -1], [f, 0, 1], [-f, 0, -1], [-f, 0, 1]].map(u);
+  let F = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]].map(t => t.map(i => V[i]));
+  for (let k = 0; k < 2; k++) F = F.flatMap(([a, b, d]) => { const m = (p, q) => u(p.map((x, i) => x + q[i])), x = m(a, b), y = m(b, d), z = m(d, a); return [[a, x, z], [b, y, x], [d, z, y], [x, y, z]]; });
+  const seen = new Set(); for (const [a, b, d] of F) for (const [p, q] of [[a, b], [b, d], [d, a]]) { const key = [p, q].map(v => v.map(x => x.toFixed(3)).join()).sort().join('|'); if (!seen.has(key)) { seen.add(key); pts.push(...p, .5, ...q, .5); } }
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pts), gl.STATIC_DRAW);
+  const at = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, 4, gl.FLOAT, false, 0, 0); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+  const U = {}; for (const k of ['t', 'lvl', 'think', 'hear', 'made', 'px', 'r', 'rot', 'near', 'far', 'lit', 'isdot', 'loud']) U[k] = gl.getUniformLocation(prog, k);
+  const colour = (a, b) => a.map((v, i) => (v + (b[i] - v) * heat) / 255); let side = 0, turn = 0;
+  return {size() { const d = Math.min(devicePixelRatio || 1, 2); side = Math.ceil(R * 2.2); c.width = c.height = side * d; c.style.width = c.style.height = side + 'px'; gl.viewport(0, 0, c.width, c.height); gl.uniform1f(U.px, d * R / 150); },
+    draw(t, lit, open) {
+      turn += calm ? 0 : .0035 * (1 + mix.think * 7 + level * 2);
+      c.style.transform = `translate(${cx - side / 2}px,${cy - focus * H * .255 - side / 2}px)`;
+      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.uniform1f(U.t, calm ? 0 : t); gl.uniform1f(U.lvl, level); gl.uniform1f(U.think, mix.think); gl.uniform1f(U.hear, mix.listen); gl.uniform1f(U.made, open * open * (3 - 2 * open)); gl.uniform1f(U.lit, lit);
+      gl.uniform1f(U.r, .47 * (1 - focus * .5)); gl.uniform2f(U.rot, turn + tilt.x * .5, .35 + tilt.y * .35 + swing * .5);
+      gl.uniform3fv(U.near, colour([225, 248, 255], [255, 240, 212])); gl.uniform3fv(U.far, colour([30, 140, 225], [225, 120, 25]));
+      gl.uniform1f(U.loud, level); gl.uniform1f(U.isdot, 0); gl.drawArrays(gl.LINES, dots, pts.length / 4 - dots); gl.uniform1f(U.isdot, 1); gl.drawArrays(gl.POINTS, 0, dots); }};
+})();
+orb.size(); requestAnimationFrame(draw);
+
+// The panels lean a little towards the pointer, which gives the picture depth.
+addEventListener('pointermove', e => { if (calm) return; tilt.x = e.clientX / W - .5; tilt.y = e.clientY / H - .5; $('stage').style.transform = `translate(${-tilt.x * 14}px,${-tilt.y * 9}px)`; });
 
 // Text resolves out of random glyphs, then stays put.
 const decoding = new Map();
@@ -227,8 +278,17 @@ function decode(el, text) {
   decoding.set(el, setInterval(() => { n += step; el.textContent = text.slice(0, n) + [...text.slice(n, n + 5)].map(c => c === ' ' ? ' ' : odd[Math.random() * odd.length | 0]).join('');
     if (n >= text.length) { clearInterval(decoding.get(el)); el.textContent = text; } }, 24));
 }
+// What he says appears word by word, and one answer stays together, showing its latest sentences.
+let answer = [], fresh = true;
+function speak(text) {
+  if (fresh) { answer = []; fresh = false; } answer.push(text);
+  while (answer.length > 1 && answer.join(' ').length > 190) answer.shift();
+  const box = $('said'), old = answer.slice(0, -1).join(' '); box.textContent = old ? old + ' ' : '';
+  text.split(' ').forEach((w, i) => { const e = document.createElement('span'); e.textContent = w; e.style.animationDelay = calm ? '0s' : i * .045 + 's'; box.append(e, ' '); });
+}
 const words = {standby: 'Standing by', listening: 'Listening', thinking: 'Thinking', speaking: '', offline: 'Offline'};
 function become(s) {
+  if (s !== 'speaking') fresh = true;
   if (s === state) return; const was = state; state = s; changed = performance.now();
   if (was === 'offline') { born = performance.now(); document.body.classList.remove('live'); void document.body.offsetWidth; document.body.classList.add('live'); }
   decode($('word'), scanning ? 'Reading your screen' : words[s] ?? '');
@@ -259,7 +319,7 @@ function endScan() { if (!scanning) return; scanning = false; $('shot').classLis
 let next = null, cardTimer;   // the nearest reminder, counted down in the last hour
 function card(m) {
   const c = $('card'), el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; e.textContent = txt; return e; };
-  c.replaceChildren(el('h3', '', m.title || '')); if (m.big) c.append(el('div', 'big', m.big)); if (m.note) c.append(el('div', 'note', m.note));
+  c.replaceChildren(el('h3', '', '')); decode(c.firstChild, m.title || ''); if (m.big) c.append(el('div', 'big', m.big)); if (m.note) c.append(el('div', 'note', m.note));
   if (m.rows) { const tb = document.createElement('table'); m.rows.forEach((row, n) => { const tr = document.createElement('tr'); tr.style.setProperty('--n', n); row.forEach(v => tr.append(el('td', '', v))); tb.append(tr); }); c.append(tb); }
   focused = true; alarmed = m.type === 'alert' && !m.calm; changed = performance.now();
   if (m.type === 'alert') $('you').textContent = '';
@@ -269,7 +329,8 @@ function card(m) {
 function clearCard() { focused = alarmed = false; $('card').classList.remove('on'); document.body.classList.remove('focus', 'alert'); }
 const on = {
   state: m => become(m.value), user: m => { decode($('you'), m.text); $('said').textContent = ''; },
-  jarvis: m => { decode($('said'), m.text); if (scanning) setTimeout(endScan, 900); },
+  jarvis: m => { speak(m.text); if (scanning) setTimeout(endScan, 900); },
+  speed: m => { $('speed').textContent = m.seconds.toFixed(1) + ' s'; $('speed').title = 'How long his last answer took to begin'; },
   level: m => { target = m.value; heardLevel = performance.now(); if (m.source === 'mic' && state !== 'listening') target *= state === 'standby' ? .35 : 0; },
   tool: log, scan: m => scan('shot.jpg?' + m.id),
   stats: m => { mac.cpu = m.cpu; mac.memory = m.memory; mac.battery = m.battery; gauge('cpu', m.cpu, m.cpu > 85); gauge('memory', m.memory, m.memory > 90); gauge('disk', m.disk, m.disk > 92); gauge('battery', m.battery, m.battery <= 20 && !m.charging);

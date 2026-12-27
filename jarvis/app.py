@@ -1,4 +1,5 @@
 """The conversation loop: wait for the wake word, listen, think, speak."""
+import json
 import queue
 import random
 import re
@@ -10,11 +11,13 @@ from datetime import datetime, timedelta
 
 from . import briefing
 from .brain import BrainError
-from .ears import RATE, addressed, clean, wait_quiet
+from .ears import QUICK, RATE, addressed, clean, wait_quiet
 from . import research
 from .hud import bus
+from .reflexes import Reflexes
 from .reminders import spoken
-from .tools import notify
+from .replies import cap, spoken_result
+from .tools import ToolError, notify
 from .voice import Speech
 from .watch import show_alert
 
@@ -25,7 +28,10 @@ WORKING = {"look_at_screen": ["Let me see.", "Looking now."], "read_page": ["Rea
            "get_weather": ["Checking the forecast.", "One moment."], "search_in_browser": ["Searching now."], "look_up": ["Looking it up now.", "Let me check."],
            "read_calendar": ["Consulting your calendar."], "run_protocol": ["Right away, {address}."],
            None: ["One moment, {address}.", "Working on it.", "Just a moment.", "Let me think."]}
-PATIENCE = 1.6  # seconds of silence before he says so
+PATIENCE = 1.2  # seconds of silence before he says so
+
+# A sentence that stops on one of these is not finished.
+TRAILS_OFF = re.compile(r"\b(?:and|or|to|the|a|an|of|for|with|my|in|on|at|is|if|that|because|so|but|from|about|then|um|uh|like)\W*$", re.I)
 
 SLEEP = re.compile(r"(?:stop|cancel|never ?mind|forget it|go to sleep|that(?:'s| is| will be|'ll be) all|"
                    r"(?:no,? )?thank(?: you|s))(?:,? jarvis)?", re.I)
@@ -112,20 +118,67 @@ class App:
         self.voice, self.brain, self.chime = voice, brain, chime
         self.banter, self.reminders, self.watch = banter, reminders, watch
         self.tasks = tasks  # background research
+        self.reflexes = Reflexes(brain.tools, self.city) if brain.tools else None
+        self._heard = (0, "")  # length and text of the audio understood last
+        self._ended = self._first = None  # when the user stopped speaking, and when he began to answer
         self.warned = False  # told that quitting would lose unfinished work
 
     def waiting(self):
         """True when Jarvis has asked a yes or no question."""
         return bool(self.brain.tools and self.brain.tools.pending)
 
-    @staticmethod
-    def show(sentence):
+    def known(self, text):
+        """A request he can handle without a model, as (needs no more words, reflex or None)."""
+        if not text or command(text) or (not self.waiting() and self.banter.reply(text)) or briefing.wanted(text):
+            return True, None
+        if self.waiting():
+            return bool(re.fullmatch(r"(?:yes|yeah|yep|no|nope|sure|go ahead|do it)\W*(?:please|sir|jarvis)?\W*", text.strip(), re.I)), None
+        reflex = self.reflexes.match(text) if self.reflexes else None
+        return bool(reflex), reflex
+
+    def patience(self, audio, woke=True):
+        """How much silence shows that this sentence is finished. Understands it on the way, so no time is lost."""
+        normal = self.ears["end_silence"]
+        if woke and hasattr(self.voice, "rest"):
+            self.voice.rest()
+        if len(audio) > (LONGEST_CALL if woke else 6 * RATE):
+            return normal
+        raw = self.stt.raw(audio)
+        self._heard = (len(audio), raw)
+        for_him, text = addressed(raw)
+        if not for_him:
+            if not woke:
+                return normal
+            text = clean(raw)
+            if not text:
+                return normal  # a stray sound: keep listening
+        if hasattr(self.brain, "warm"):
+            self.brain.warm()
+        sure, reflex = self.known(text)
+        if sure:
+            return QUICK if reflex is None or reflex.closed else 0.45
+        if TRAILS_OFF.search(text):
+            return normal + 0.7
+        if hasattr(self.brain, "ahead") and text and len(text.split()) > 2 and not (self.brain.tools and self.brain.tools.protocols and
+                                                                                    self.brain.tools.protocols.called(text)):
+            self.brain.ahead(text)  # think while making sure that nothing more is coming
+        return min(normal, 0.5) if raw.endswith("?") and len(text.split()) > 2 else normal
+
+    def understood(self, audio):
+        """The text of this audio, from memory if it was just worked out."""
+        self._ended = time.time()
+        return self._heard[1] if self._heard[0] == len(audio) else self.stt.raw(audio)
+
+    def show(self, sentence):
+        if self._first is None:
+            self._first = time.time()
         print(f"Jarvis: {sentence}")
         bus.emit("state", value="speaking")
         bus.emit("jarvis", text=sentence)
 
     def say(self, pieces):
         """Speak. Returns (speech, interrupted)."""
+        self._first = None
         speech = Speech(self.voice, pieces, on_sentence=self.show)
         interrupted = False
         while speech.talking:
@@ -136,6 +189,10 @@ class App:
                 break
         if speech.error:
             print(f"  [speech problem: {speech.error}]")
+        if self._ended and self._first:
+            took, self._ended = self._first - self._ended, None
+            print(f"  [answered in {took:.1f}s]")
+            bus.emit("speed", seconds=round(took, 2))
         return speech, interrupted
 
     def answer(self, text):
@@ -153,7 +210,44 @@ class App:
             self.brain.halt.set()
         self.brain.remember(text, " ".join(s for s in speech.spoken if s not in remarks))
         if first:
-            print(f"  [{getattr(self.brain, 'last', 'model')} began answering after {first[0]:.1f}s]")
+            print(f"  [{getattr(self.brain, 'last', 'model')} took {first[0]:.1f}s to think]")
+        return interrupted
+
+    def act(self, text, reflex):
+        """Do what a reflex asks, and say so. No model is involved."""
+        tools, used, private = self.brain.tools, [], []
+        tools.read = False
+
+        def pieces():
+            outs, lines = [], []
+            for name, args in reflex.calls:
+                bus.emit("tool", name=name)
+                out = tools.call(name, json.dumps(args))
+                bus.emit("tool", name=name, ok=not out.startswith("error"))
+                print(f"  [{name} {args} -> {out[:100]}]")
+                used.append(f"{name} {json.dumps(args)}: {out}")
+                if tools.pending:
+                    yield tools.question()
+                    return
+                if tools.aloud:
+                    private.append(tools.aloud)
+                    tools.aloud = None
+                    yield private[-1]
+                    continue
+                if out.startswith("error: "):
+                    yield f"I'm afraid not, {self.address}. {cap(out[7:])}. "
+                    continue
+                outs.append(out)
+                lines.append(None if reflex.say else spoken_result(name, out, self.address) or cap(out).rstrip(".") + ".")
+            if reflex.say and len(outs) == len(reflex.calls):
+                try:
+                    yield reflex.say(outs)
+                except ToolError as e:
+                    yield f"I'm afraid not, {self.address}. {cap(str(e))}."
+            elif lines and not reflex.say:
+                yield " ".join(lines)
+        speech, interrupted = self.say(pieces())
+        self.brain.note(text, " ".join(speech.spoken), used, bool(private))
         return interrupted
 
     def routine(self, name):
@@ -215,12 +309,12 @@ class App:
             self.woken()
             return ""
         while True:
-            audio, woke = self.listener.overhear(self.mic, self.wake, self.woken, self.due)
+            audio, woke = self.listener.overhear(self.mic, self.wake, self.woken, self.due, self.patience)
             if audio is None:
                 return "" if woke else None
             if not woke and len(audio) > LONGEST_CALL:
                 continue
-            raw = self.stt.raw(audio)
+            raw = self.understood(audio)
             for_him, text = addressed(raw)
             if for_him:
                 return text
@@ -233,10 +327,10 @@ class App:
         """The next sentence, or None after `wait` seconds of silence."""
         bus.emit("state", value="listening")
         for _ in range(2):
-            audio = self.listener.record(self.mic, wait)
+            audio = self.listener.record(self.mic, wait, self.patience)
             if audio is None:
                 return None
-            text = self.stt.text(audio)
+            text = clean(self.understood(audio))
             if text:
                 return text
             print("  [only noise heard]")
@@ -276,6 +370,8 @@ class App:
                 interrupted = self.say(briefing.compose(self.brain.tools, opening, self.city))[1]
             elif routine:
                 interrupted = self.say([self.routine(routine[0])])[1]
+            elif not line and not self.waiting() and self.reflexes and (reflex := self.reflexes.match(text)):
+                interrupted = self.act(text, reflex)
             else:
                 interrupted = self.say([line])[1] if line else self.answer(text)
             if interrupted:
@@ -292,7 +388,10 @@ class App:
         self.say([self.banter.special("startup")])
         if hasattr(self.voice, "rehearse"):
             remarks = [s.replace("{address}", self.address) for lines in WORKING.values() for s in lines]
-            self.voice.rehearse(remarks + self.banter.lines())
+            common = ["Done.", "Paused.", "Playing.", "Muted.", f"The results are up, {self.address}.", f"Noted, {self.address}."] + [
+                f"Opening {x}." for x in ("GitHub", "YouTube", "Gmail", "LinkedIn", "ChatGPT", "Google Chrome", "Visual Studio Code", "Notes")] + [
+                f"Volume at {n} percent." for n in range(10, 101, 10)]
+            self.voice.rehearse(remarks + self.banter.lines()[:40] + common + self.banter.lines()[40:])
         wait_quiet(self.mic)
         while True:
             print("\n(listening: say \"Jarvis\" and anything you like)")

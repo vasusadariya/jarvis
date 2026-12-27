@@ -224,18 +224,29 @@ def main():
         if not (config.MODELS / "hey_jarvis_v0.1.onnx").exists():
             return "Speech models are missing. Run: python -m jarvis.download"
         print("Waking up...")
+        from concurrent.futures import ThreadPoolExecutor
+
+        import numpy as np
+
         from .app import App
         from .banter import Banter
         from .ears import Listener, Mic, Transcriber, WakeWord
         from .voice import make_voice
-        e = cfg["ears"]
-        wake, listener = WakeWord(e["wake_threshold"]), Listener(e["end_silence"])
-        stt, voice = Transcriber(e["whisper"]), make_voice(cfg["voice"])
-        mic = Mic(e.get("microphone"))
+        e, mic, voice = cfg["ears"], None, None
         try:
             brain = build_brain(cfg)
-            if not a.no_hud and cfg.get("hud", {}).get("enabled", True):
-                open_display(cfg, brain)
+            brain.warm()
+            # Everything slow happens side by side: the display opens while the speech models load.
+            with ThreadPoolExecutor() as side:
+                shown = side.submit(open_display, cfg, brain) if not a.no_hud and cfg.get("hud", {}).get("enabled", True) else None
+                parts = [side.submit(f) for f in (lambda: WakeWord(e["wake_threshold"]), lambda: Listener(e["end_silence"]),
+                                                  lambda: Transcriber(e["whisper"]), lambda: make_voice(cfg["voice"]))]
+                wake, listener, stt, voice = (p.result() for p in parts)
+                side.submit(voice.prepare, "Good day, sir.")  # the first use of a model is its slowest
+                side.submit(stt.raw, np.zeros(16000, dtype=np.float32))
+                if shown:
+                    shown.result()
+            mic = Mic(e.get("microphone"))
             brain.tools.projects.scan_soon()
             watch = brain.tools.watch if cfg.get("watch", {}).get("enabled", True) else None
             if watch:
@@ -244,7 +255,10 @@ def main():
                 reminders=brain.tools.reminders, watch=watch, tasks=brain.tools.research).run()
         finally:
             bus.stop()
-            mic.close()
+            if voice and hasattr(voice, "close"):
+                voice.close()
+            if mic:
+                mic.close()
     except KeyboardInterrupt:
         print("\nGoodbye.")
 

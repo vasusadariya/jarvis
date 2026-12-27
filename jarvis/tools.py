@@ -224,10 +224,17 @@ def get_json(url, **params):
         raise ToolError("the weather service did not respond") from None
 
 
+_forecasts = {}  # city -> (when, place, forecast)
+
+
 def fetch_weather(city=None, home=None):
+    """(place, forecast). Kept for ten minutes, and the display refreshes the home city, so it is usually at hand."""
     city = (city or home or "").strip()
     if not city:
         raise ToolError("ask the user which city")
+    kept = _forecasts.get(city.lower())
+    if kept and time.time() - kept[0] < 600:
+        return kept[1], kept[2]
     places = get_json("https://geocoding-api.open-meteo.com/v1/search", name=city, count=1).get("results")
     if not places:
         raise ToolError(f"no place called '{city}' was found")
@@ -236,6 +243,7 @@ def fetch_weather(city=None, home=None):
                  timezone="auto", forecast_days=3,
                  current="temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m",
                  daily="weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max")
+    _forecasts[city.lower()] = (time.time(), p, w)
     return p, w
 
 
@@ -279,6 +287,20 @@ def get_weather(city=None, home=None):
     except (KeyError, IndexError, TypeError):
         raise ToolError("the weather service sent an unexpected reply") from None
     return " ".join(lines)
+
+
+# Tools sent only when the conversation touches on them. A short list is faster and leaves more of the free limits.
+GROUPS = [
+    (r"clos|quit|exit|kill|shut", "close_app close_all_apps"),
+    (r"\btabs?\b|page|scroll|\bback\b|forward|reload|refresh|video|music|pause|play|click|press|link|button|read|summar|articl|site|chrome|brows|result", "browser read_page click"),
+    (r"type|writ|fill|repl(?:y|ies)|draft|compos|enter|\bput\b|subject|messag|field|paste|chang|mail", "type_text"),
+    (r"volum|loud|quiet|mute|sound", "set_volume"), (r"batter|charg|status|power", "get_battery"),
+    (r"weather|rain|temperat|\bhot\b|cold|umbrella|forecast|status|outside|wear|sunny", "get_weather"),
+    (r"calend|event|meeting|schedul|\bfree\b|busy|appoint|today|tomorrow|week|month|day\b|plan", "read_calendar add_event"),
+    (r"remind|alarm|timer|cancel", "list_reminders cancel_reminder"), (r"forget|remember|delete|note", "forget"),
+    (r"project|repo|\bcode|commit|l(?:eft|eave) off|pending|github|working on|note|todo", "open_project project_status list_projects project_note finish_project_note"),
+    (r"protocol|\bmode\b|routine|initiate|activate", "run_protocol save_protocol delete_protocol"),
+    (r"disturb|quiet|silen|interrupt|bother", "stay_quiet"), (r"research|report|finding", "research_task"), (r"display|\bhide\b|\bshow\b", "display")]
 
 
 def spec(name, description, required=(), /, **props):
@@ -842,6 +864,17 @@ class Toolbox:
             self.forgot = True
             return "Forgotten."
         return self.ask(f"forget this note: {note[1].rstrip('.')}", delete)
+
+    def choose(self, text):
+        """The tools worth offering for this conversation, plus one that asks for all the others."""
+        rare = {t for _, names in GROUPS for t in names.split()}
+        wanted = {t for words, names in GROUPS if re.search(words, text, re.I) for t in names.split()}
+        wanted |= {t for t in rare if t in text}  # used a moment ago
+        some = [s for s in self.specs if s["function"]["name"] not in rare or s["function"]["name"] in wanted]
+        if len(some) == len(self.specs):
+            return self.specs
+        left = sorted({s["function"]["name"] for s in self.specs} - {s["function"]["name"] for s in some})
+        return some + [spec("more_tools", f"Call this first if you need one of these: {', '.join(left)}.")]
 
     def call(self, name, arguments):
         """Run a tool. Always returns text, never raises."""

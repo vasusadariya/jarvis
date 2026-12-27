@@ -53,6 +53,15 @@ Double-click `start-jarvis.command` to start him. Add it to System Settings > Ge
 
 He cannot delete your files, send messages or run terminal commands.
 
+## Why he is quick
+
+- Everyday requests ("open Chrome", "volume to 40", "will it rain?") are understood on the Mac, in `reflexes.py`, without an AI model.
+- He looks at what you said after 0.3 seconds of silence. A clearly finished sentence is answered at once, and one that trails off ("open Notes and...") gets more time.
+- He starts on the likely answer while making sure you have finished, and if the first AI model is slow, asks a second one and uses whichever answers first.
+- He starts speaking at the first clause, and lines he says often are kept ready.
+
+The terminal and the display show how long each answer took.
+
 ## Settings
 
 Voices: set `engine` under `[voice]` to `piper`, `miro`, `southern`, `supertonic` (with `speaker` 0 to 9), `kokoro` or `mac`, then run `python -m jarvis.download`. `room = false` removes the slight echo.
@@ -90,7 +99,7 @@ Google uses free-tier Gemini content to improve its products. Do not tell him pa
 
 ## Files
 
-`ears.py` mic, wake word, speech-to-text | `reminders.py` reminders and timers | `agenda.py` calendar | `briefing.py` morning briefing | `screen.py` screen pictures | `chrome.py` tabs and pages | `keyboard.py` typing | `watch.py` speaking up | `protocols.py` routines | `projects.py` code projects | `research.py` web search and research | `hud.py` and `hud/` display | `banter.py` quick lines | `brain.py` LLMs and fallback | `voice.py` text-to-speech | `tools.py` Mac actions | `memory.py` saved notes | `app.py` conversation loop
+`ears.py` mic, wake word, speech-to-text | `reminders.py` reminders and timers | `agenda.py` calendar | `briefing.py` morning briefing | `screen.py` screen pictures | `chrome.py` tabs and pages | `keyboard.py` typing | `reflexes.py` instant requests | `replies.py` wording of results | `watch.py` speaking up | `protocols.py` routines | `projects.py` code projects | `research.py` web search and research | `hud.py` and `hud/` display | `banter.py` quick lines | `brain.py` LLMs and fallback | `voice.py` text-to-speech | `tools.py` Mac actions | `memory.py` saved notes | `app.py` conversation loop
 
 Tests: `pip install pytest && python -m pytest`
 
