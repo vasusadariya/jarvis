@@ -3,8 +3,9 @@ address = "sir"          # how Jarvis addresses you
 city = "Surat"           # used when you ask for the weather without naming a place
 
 [voice]
-engine = "piper"         # piper (fast, British) | kokoro (more natural, much slower) | mac (built-in "Daniel")
-speed = 1.5
+speaker = 6
+engine = "supertonic"         # piper (fast, British) | kokoro (more natural, much slower) | mac (built-in "Daniel")
+speed = 1.1
 
 [ears]
 wake_threshold = 0.15    # lower = wakes more easily, higher = fewer false wakes

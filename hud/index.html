@@ -56,6 +56,23 @@ li:first-child{border:0;padding-top:0}li span{display:block;font-size:13px;color
 #shot::after{content:"";position:absolute;left:0;right:0;height:26%;top:-26%;z-index:2;
   background:linear-gradient(transparent,rgba(92,212,255,.4));border-bottom:2px solid var(--ice)}
 #shot.on::after{animation:sweep 1.5s linear infinite}@keyframes sweep{to{top:100%}}
+#card{position:fixed;left:50%;top:61%;transform:translate(-50%,-38%) scale(.86);width:min(44vw,640px);padding:22px 28px 24px;opacity:0;pointer-events:none;
+  transition:opacity .4s,transform .65s cubic-bezier(.2,.9,.2,1);background:linear-gradient(160deg,rgba(28,134,216,.2),rgba(4,20,42,.72))}
+#card.on{opacity:1;transform:translate(-50%,-50%) scale(1)}
+#card::before,#card::after{content:"";position:absolute;width:34px;height:34px;border:2px solid var(--cyan)}
+#card::before{left:0;top:0;border-right:0;border-bottom:0}#card::after{right:0;bottom:0;border-left:0;border-top:0}
+#card h3{font-size:24px;font-weight:600;color:var(--cyan)}
+#card .big{font-size:clamp(64px,8vw,112px);line-height:1;font-variant-numeric:tabular-nums}
+#card .note{font-size:21px;color:var(--ice);margin-top:4px}
+#card table{width:100%;border-collapse:collapse;margin-top:14px;font-size:19px}
+#card td{padding:9px 14px 9px 0;border-top:1px solid var(--line);vertical-align:top}#card td:first-child{color:var(--cyan);white-space:nowrap}
+#card td:last-child{padding-right:0}#card tr{animation:slip .45s ease-out backwards;animation-delay:calc(.12s*var(--n))}
+#mode{transition:opacity .4s}.focus #mode{opacity:0}.side{transition:opacity .5s,filter .5s}.focus .side{opacity:.3;filter:saturate(.5)}
+body{transition:background .6s}
+.alert{--cyan:#ffb648;--ice:#fff1d9;--line:rgba(255,182,72,.35);--blue:#d9771c;background:radial-gradient(ellipse at 50% 46%,#3a2206 0,#1a0f05 38%,var(--ink) 78%)}
+.alert #card{text-align:center;background:linear-gradient(160deg,rgba(217,119,28,.24),rgba(26,15,5,.8))}.alert #card h3{font-size:clamp(38px,4.6vw,64px);line-height:1.05;color:var(--ice)}
+#count{font-size:16px;color:var(--cyan);margin-top:5px;font-variant-numeric:tabular-nums}
+@media(max-width:900px){#card{width:88vw}}
 @media(max-width:900px),(max-height:560px){.side{display:none}#talk{width:88vw}}
 @media(max-height:760px){#logs{display:none}}
 @media(prefers-reduced-motion:reduce){.live .panel{animation-duration:.01s}#shot.on::after{animation:none}}
@@ -63,7 +80,7 @@ li:first-child{border:0;padding-top:0}li span{display:block;font-size:13px;color
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="mode" role="status"></div>
+<div id="mode"><div id="word" role="status"></div><div id="count"></div></div>
 <section class="side" id="left">
   <div class="panel" style="--i:0"><h2>This Mac</h2>
     <div class="row" id="cpu">Processor<div class="bar"><i></i></div><b>–</b></div>
@@ -79,6 +96,7 @@ li:first-child{border:0;padding-top:0}li span{display:block;font-size:13px;color
   <div class="panel" style="--i:1"><h2 id="place">Weather</h2><div id="temp">–</div><div id="sky"></div></div>
   <div class="panel" style="--i:2"><h2>Reminders</h2><ul id="agenda" style="padding:0"><li>None set</li></ul></div>
 </section>
+<div id="card" aria-live="polite"></div>
 <div id="shot"><img alt=""></div>
 <div id="talk"><div id="you"></div><div id="said"></div></div>
 <script>
@@ -89,7 +107,11 @@ let state = 'offline', born = performance.now(), changed = 0, level = 0, target 
 const mix = {listen: 0, think: 0, speak: 0, scan: 0, off: 1};   // each eases from 0 to 1 as the state changes
 const bars = new Float32Array(96), TAU = Math.PI * 2, spin = [0, 0, 0, 0, 0];
 const dust = Array.from({length: 90}, () => ({a: Math.random() * TAU, r: .5 + Math.random() * 1.5, z: .3 + Math.random() * .7, v: (Math.random() - .5) * .05}));
-const blue = a => `rgba(92,212,255,${a})`, ice = a => `rgba(223,247,255,${a})`, mid = a => `rgba(28,134,216,${a})`;
+let heat = 0, focus = 0, focused = false, alarmed = false, swing = 0;
+const tone = (c, h) => a => `rgba(${c.map((v, i) => v + (h[i] - v) * heat | 0)},${a})`;
+const blue = tone([92, 212, 255], [255, 182, 72]), ice = tone([223, 247, 255], [255, 241, 217]), mid = tone([28, 134, 216], [217, 119, 28]);
+const mac = {cpu: 0, memory: 0, battery: null}, shown = {cpu: 0, memory: 0, battery: 0};   // what the rings measure
+let agenda = [];
 
 function size() {
   const d = Math.min(devicePixelRatio || 1, 2);
@@ -125,6 +147,9 @@ function draw(now) {
   if (state === 'speaking' && now - heardLevel > 250) target = .3 + .25 * Math.sin(t * 9) * Math.sin(t * 5.3);   // voices that report no loudness
   else if (now - heardLevel > 250) target = 0;
   level += (target - level) * Math.min(1, dt * 16);
+  const near = (v, to, k) => v + (to - v) * Math.min(1, dt * k);
+  heat = near(heat, alarmed ? 1 : 0, 5); focus = near(focus, focused && !scanning ? 1 : 0, 5); swing = near(swing, alarmed ? Math.PI : 0, 4.5);
+  for (const k in shown) shown[k] = near(shown[k], mac[k] || 0, 3);
   const open = ease((now - born - 150) / 1700), lit = open * (1 - mix.off * .72), pulse = 1 + level * .09 + Math.sin(t * 1.4) * .008;
 
   g.clearRect(0, 0, W, H);
@@ -132,12 +157,12 @@ function draw(now) {
   for (let i = 0; i < 11; i++) { const p = ((i + t * .22 * (calm ? 0 : 1)) % 11) / 11, y = H * .7 + H * .3 * p * p; g.fillStyle = mid(.32 * p); g.fillRect(0, y, W, 1); }
   g.globalAlpha = 1;
 
-  g.save(); g.translate(cx, cy); g.globalCompositeOperation = 'lighter';
+  g.save(); g.translate(cx, cy - focus * H * .255); g.scale(1 - focus * .5, 1 - focus * .5); g.globalCompositeOperation = 'lighter';
   const halo = g.createRadialGradient(0, 0, 0, 0, 0, R * 1.7);
   halo.addColorStop(0, blue((.2 + level * .4) * lit)); halo.addColorStop(.35, mid((.17 + level * .15) * lit)); halo.addColorStop(1, mid(0));
   g.fillStyle = halo; g.beginPath(); g.arc(0, 0, R * 1.7, 0, TAU); g.fill();
 
-  const speed = calm ? 0 : (1 + mix.think * 5 + mix.listen * .6) * (1 - mix.off * .9);
+  const speed = calm ? 0 : (.6 + shown.cpu / 45 + mix.think * 5 + mix.listen * .6) * (1 - mix.off * .9);
   [.11, -.17, .3, -.42, .07].forEach((v, i) => spin[i] += v * dt * speed);
   const out = 1 + (1 - open) * .5 + mix.listen * .035;
 
@@ -148,14 +173,20 @@ function draw(now) {
     g.fillStyle = ice(.55 * p.z * lit * Math.min(1, (2 - p.r) * 2)); const s = 1 + p.z * 1.3;
     g.fillRect(Math.cos(p.a) * p.r * R, Math.sin(p.a) * p.r * R * .94, s, s);
   }
-  // Outer scale
-  g.save(); g.rotate(spin[4]); ticks(R * 1.27 * out, 180, 5, 15, .5 * lit, open); g.restore();
-  g.save(); g.rotate(spin[0]);
-  for (let i = 0; i < 3; i++) glow(R * 1.18 * out, i * TAU / 3, i * TAU / 3 + TAU * .22 * open, 1.6, .75 * lit);
-  g.restore();
-  g.save(); g.rotate(spin[1]);
-  arc(R * 1.08 * out, 0, TAU * .62 * open, 9, mid(.34 * lit)); arc(R * 1.08 * out, TAU * .68, TAU * (.68 + .2 * open), 9, blue(.42 * lit));
-  g.restore();
+  // Outer dial: the day as a 24 hour clock, midnight at the top. A pointer marks now, and a dot marks each reminder today.
+  const label = (txt, r, a, al) => { g.save(); g.rotate(a); g.translate(0, -r); g.fillStyle = blue(al); g.textAlign = 'left'; g.fillText(txt, 6, 4); g.restore(); };
+  g.font = '12px "DIN Alternate","Avenir Next Condensed","Roboto Condensed",sans-serif';
+  const day = d => (d.getHours() * 60 + d.getMinutes()) / 1440 * TAU - Math.PI / 2, dial = R * 1.27 * out;
+  g.save(); g.rotate(-Math.PI / 2 + swing); ticks(dial, 96, 5, 4, .5 * lit, open); g.restore();
+  g.fillStyle = blue(.75 * lit); g.textAlign = 'center'; for (const h of [0, 6, 12, 18]) { const a = h / 24 * TAU - Math.PI / 2 + swing; g.fillText(h, Math.cos(a) * dial * 1.105, Math.sin(a) * dial * 1.105 + 4); }
+  const an = day(new Date()) + swing; g.beginPath(); g.moveTo(Math.cos(an) * dial * .965, Math.sin(an) * dial * .965); g.lineTo(Math.cos(an) * dial * 1.06, Math.sin(an) * dial * 1.06); g.lineWidth = 3; g.strokeStyle = ice(lit); g.stroke();
+  for (const d of agenda) { const a = day(d) + swing, p = 1 + .25 * Math.sin(t * 3); g.fillStyle = blue(.25 * lit); g.beginPath(); g.arc(Math.cos(a) * dial, Math.sin(a) * dial, 9 * p, 0, TAU); g.fill(); g.fillStyle = ice(lit); g.beginPath(); g.arc(Math.cos(a) * dial, Math.sin(a) * dial, 4, 0, TAU); g.fill(); }
+  // Battery and memory rings fill clockwise from the top.
+  const top = -Math.PI / 2 + swing;
+  arc(R * 1.18 * out, 0, TAU, 1, blue(.16 * lit)); if (mac.battery != null) glow(R * 1.18 * out, top, top + TAU * shown.battery / 100 * open, 2, .85 * lit);
+  arc(R * 1.08 * out, 0, TAU, 9, mid(.13 * lit)); arc(R * 1.08 * out, top, top + TAU * shown.memory / 100 * open, 9, blue((shown.memory > 90 ? .75 : .42) * lit));
+  if (mac.battery != null) label('Battery ' + Math.round(mac.battery) + '%', R * 1.125 * out, swing + TAU * shown.battery / 100 * open, .9 * lit);
+  if (mac.memory) label('Memory ' + Math.round(mac.memory) + '%', R * 1.0 * out, swing + TAU * shown.memory / 100 * open, .9 * lit);
 
   // Voice: 96 rays around the core. Yours reaches inward, his reaches outward.
   const base = R * .8;
@@ -169,7 +200,7 @@ function draw(now) {
   }
   // Inner machinery
   g.save(); g.scale(pulse, pulse);
-  g.save(); g.rotate(spin[2]); for (let i = 0; i < 12; i++) arc(R * .63, i * TAU / 12, i * TAU / 12 + TAU / 12 * .66 * open, R * .055, blue((.2 + (i % 3 ? 0 : .3) + level * .3) * lit)); g.restore();
+  g.save(); g.rotate(spin[2]); for (let i = 0; i < 12; i++) arc(R * .63, i * TAU / 12, i * TAU / 12 + TAU / 12 * .66 * open, R * .055, blue((.14 + (i < Math.ceil(shown.cpu / 100 * 12) ? .5 : 0) + level * .25) * lit)); g.restore();
   g.save(); g.rotate(spin[3]); glow(R * .5, 0, TAU * .3 * open, 2, .85 * lit); glow(R * .5, Math.PI, Math.PI + TAU * .3 * open, 2, .85 * lit); g.restore();
   ticks(R * .4, 60, 4, 5, .55 * lit, open);
   arc(R * .36, 0, TAU * open, 1.2, ice(.7 * lit));
@@ -180,7 +211,7 @@ function draw(now) {
   // A ripple whenever the state changes
   const since = (now - changed) / 900; if (since < 1 && !calm) arc(R * (.4 + 1.3 * ease(since)), 0, TAU, 2.5 * (1 - since), ice(.65 * (1 - since)));
   // Pointers to the side panels
-  if (W > 900) { g.strokeStyle = blue(.32 * lit); g.lineWidth = 1; for (const s of [-1, 1]) { const x = R * 1.36, e = x + (W / 2 - Math.min(W * .23, 310) - W * .035 - x) * ease((now - born - 900) / 900);
+  if (W > 900 && focus < .3) { g.strokeStyle = blue(.32 * lit); g.lineWidth = 1; for (const s of [-1, 1]) { const x = R * 1.36, e = x + (W / 2 - Math.min(W * .23, 310) - W * .035 - x) * ease((now - born - 900) / 900);
     g.beginPath(); g.moveTo(s * x, 0); g.lineTo(s * Math.max(x, e - 30), 0); if (e > x + 30) g.lineTo(s * e, -26); g.stroke(); g.fillStyle = ice(.8 * lit); g.fillRect(s * x - 2, -2, 4, 4); } }
   g.restore();
 }
@@ -198,7 +229,7 @@ const words = {standby: 'Standing by', listening: 'Listening', thinking: 'Thinki
 function become(s) {
   if (s === state) return; const was = state; state = s; changed = performance.now();
   if (was === 'offline') { born = performance.now(); document.body.classList.remove('live'); void document.body.offsetWidth; document.body.classList.add('live'); }
-  decode($('mode'), scanning ? 'Reading your screen' : words[s] ?? '');
+  decode($('word'), scanning ? 'Reading your screen' : words[s] ?? '');
   if (s === 'offline') endScan();
   if (s === 'listening') $('said').textContent = '';
 }
@@ -211,31 +242,46 @@ const flow = []; function network(d) {
 }
 const deeds = {open_app: 'Opening an app', close_app: 'Closing an app', close_all_apps: 'Closing apps', open_website: 'Opening a website', search_in_browser: 'Searching the web', browser: 'Working the browser',
   read_page: 'Reading the page', click: 'Clicking', type_text: 'Typing', look_at_screen: 'Looking at your screen', get_weather: 'Checking the weather', get_battery: 'Checking the battery', set_volume: 'Changing the volume', set_reminder: 'Setting a reminder',
+  run_protocol: 'Running a protocol', save_protocol: 'Saving a protocol', delete_protocol: 'Deleting a protocol', stay_quiet: 'Keeping quiet',
   list_reminders: 'Checking reminders', cancel_reminder: 'Cancelling a reminder', read_calendar: 'Reading your calendar', add_event: 'Preparing an event', remember: 'Saving a note', recall: 'Checking notes', forget: 'Finding a note', display: 'Adjusting the display'};
 let deed; function log(m) {
   if (m.ok === undefined) { deed = document.createElement('div'); deed.textContent = deeds[m.name] || m.name; $('log').prepend(deed); while ($('log').children.length > 9) $('log').lastChild.remove(); }
   else if (deed) { deed.textContent += m.ok ? ', done' : ', failed'; deed.classList.toggle('bad', !m.ok); }
 }
 let scanning = false, scanTimer; function scan(src) {
-  const im = $('shot').querySelector('img'); im.onload = () => { scanning = true; $('shot').classList.add('on'); decode($('mode'), 'Reading your screen'); };
+  clearCard();
+  const im = $('shot').querySelector('img'); im.onload = () => { scanning = true; $('shot').classList.add('on'); decode($('word'), 'Reading your screen'); };
   im.src = src; clearTimeout(scanTimer); scanTimer = setTimeout(endScan, 14000);
 }
-function endScan() { if (!scanning) return; scanning = false; $('shot').classList.remove('on'); decode($('mode'), words[state] ?? ''); }
+function endScan() { if (!scanning) return; scanning = false; $('shot').classList.remove('on'); decode($('word'), words[state] ?? ''); }
+let next = null, cardTimer;   // the nearest reminder, counted down in the last hour
+function card(m) {
+  const c = $('card'), el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; e.textContent = txt; return e; };
+  c.replaceChildren(el('h3', '', m.title || '')); if (m.big) c.append(el('div', 'big', m.big)); if (m.note) c.append(el('div', 'note', m.note));
+  if (m.rows) { const tb = document.createElement('table'); m.rows.forEach((row, n) => { const tr = document.createElement('tr'); tr.style.setProperty('--n', n); row.forEach(v => tr.append(el('td', '', v))); tb.append(tr); }); c.append(tb); }
+  focused = true; alarmed = m.type === 'alert' && !m.calm; changed = performance.now();
+  if (m.type === 'alert') $('you').textContent = '';
+  c.classList.add('on'); document.body.classList.add('focus'); document.body.classList.toggle('alert', alarmed);
+  clearTimeout(cardTimer); cardTimer = setTimeout(clearCard, (m.seconds || 9) * 1000);
+}
+function clearCard() { focused = alarmed = false; $('card').classList.remove('on'); document.body.classList.remove('focus', 'alert'); }
 const on = {
   state: m => become(m.value), user: m => { decode($('you'), m.text); $('said').textContent = ''; },
   jarvis: m => { decode($('said'), m.text); if (scanning) setTimeout(endScan, 900); },
   level: m => { target = m.value; heardLevel = performance.now(); if (m.source === 'mic' && state !== 'listening') target *= state === 'standby' ? .35 : 0; },
   tool: log, scan: m => scan('shot.jpg?' + m.id),
-  stats: m => { gauge('cpu', m.cpu, m.cpu > 85); gauge('memory', m.memory, m.memory > 90); gauge('disk', m.disk, m.disk > 92); gauge('battery', m.battery, m.battery <= 20 && !m.charging);
+  stats: m => { mac.cpu = m.cpu; mac.memory = m.memory; mac.battery = m.battery; gauge('cpu', m.cpu, m.cpu > 85); gauge('memory', m.memory, m.memory > 90); gauge('disk', m.disk, m.disk > 92); gauge('battery', m.battery, m.battery <= 20 && !m.charging);
     network(m.down); $('down').textContent = 'Down ' + rate(m.down); $('up').textContent = 'Up ' + rate(m.up); },
   weather: m => { $('place').textContent = m.place; $('temp').textContent = m.temp + '°'; $('sky').textContent = `${m.sky[0].toUpperCase() + m.sky.slice(1)}, ${m.low}° to ${m.high}°`; },
-  agenda: m => { $('agenda').replaceChildren(...(m.items.length ? m.items : [{text: 'None set'}]).map(i => { const li = document.createElement('li');
+  focus: m => card(m),
+  agenda: m => { const now = new Date().toDateString(); agenda = m.items.map(i => new Date(i.due)).filter(d => d.toDateString() === now); next = m.items[0] && {at: new Date(m.items[0].due), text: m.items[0].text}; $('agenda').replaceChildren(...(m.items.length ? m.items : [{text: 'None set'}]).map(i => { const li = document.createElement('li');
     if (i.due) { const s = document.createElement('span'), d = new Date(i.due), today = d.toDateString() === new Date().toDateString();
       s.textContent = (today ? '' : d.toLocaleDateString([], {weekday: 'short', day: 'numeric', month: 'short'}) + ', ') + d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) + (i.repeat ? ', ' + i.repeat : ''); li.append(s); }
     li.append(i.text); return li; })); }
 };
 function tick() { const d = new Date(); $('clock').textContent = d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit', hour12: true}).replace(/\s?[ap]m/i, ''); $('date').textContent = d.toLocaleDateString([], {weekday: 'long', day: 'numeric', month: 'long'}); }
-tick(); setInterval(tick, 1000);
+function countdown() { const s = next ? Math.ceil((next.at - Date.now()) / 1000) : 0; $('count').textContent = s > 0 && s <= 3600 ? `${next.text} in ${s / 60 | 0}:${String(s % 60).padStart(2, '0')}` : ''; }
+tick(); setInterval(() => { tick(); countdown(); }, 1000);
 addEventListener('keydown', e => { if (e.key === 'f') document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); });
 addEventListener('dblclick', () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen());
 
@@ -246,10 +292,14 @@ if (location.hash === '#demo' || location.protocol === 'file:') {   // a self-ru
   const tour = () => {
     say(0, {kind: 'state', value: 'standby'}); say(5, {kind: 'state', value: 'listening'}); say(7.5, {kind: 'user', text: "Jarvis, what's this error?"}); say(7.5, {kind: 'state', value: 'thinking'});
     say(8.2, {kind: 'tool', name: 'look_at_screen'}); setTimeout(() => scan(pic.toDataURL()), 8300); say(8.9, {kind: 'tool', name: 'look_at_screen', ok: true});
-    say(12.5, {kind: 'state', value: 'speaking'}); say(12.5, {kind: 'jarvis', text: 'Line three is missing a colon after prices, sir.'}); say(16, {kind: 'jarvis', text: 'A small mark with a large ego. Add it and the code will run.'}); say(20, {kind: 'state', value: 'standby'}); };
-  tour(); setInterval(tour, 24000);
+    say(12.5, {kind: 'state', value: 'speaking'}); say(12.5, {kind: 'jarvis', text: 'Line three is missing a colon after prices, sir.'}); say(16, {kind: 'jarvis', text: 'A small mark with a large ego. Add it and the code will run.'}); say(20, {kind: 'state', value: 'standby'});
+    say(22, {kind: 'user', text: 'Will it rain tomorrow, Jarvis?'}); say(22, {kind: 'state', value: 'thinking'}); say(23, {kind: 'tool', name: 'get_weather'}); say(23.6, {kind: 'tool', name: 'get_weather', ok: true});
+    say(23.6, {kind: 'focus', type: 'weather', seconds: 7, title: 'Surat', big: '24\u00b0', note: 'Clear sky', rows: [['Sunday', 'clear sky', '17\u00b0 to 31\u00b0', '0% rain'], ['Monday', 'partly cloudy', '18\u00b0 to 30\u00b0', '5% rain'], ['Tuesday', 'light rain', '19\u00b0 to 28\u00b0', '55% rain']]});
+    say(24.4, {kind: 'state', value: 'speaking'}); say(24.4, {kind: 'jarvis', text: 'No, sir. The umbrella may stand down until Tuesday.'}); say(28, {kind: 'state', value: 'standby'});
+    say(33, {kind: 'focus', type: 'alert', seconds: 6, title: 'Battery 9%', note: 'Connect power'}); say(33.2, {kind: 'state', value: 'speaking'}); say(33.2, {kind: 'jarvis', text: 'Battery at 9 percent, sir. Charger, now.'}); say(37, {kind: 'state', value: 'standby'}); };
+  tour(); setInterval(tour, 42000);
   on.weather({place: 'Surat', temp: 24, sky: 'clear sky', low: 17, high: 31});
-  on.agenda({items: [{text: 'Project review', due: new Date(Date.now() + 36e5).toISOString()}, {text: 'Apply for jobs', due: new Date(Date.now() + 9e7).toISOString(), repeat: 'weekdays'}]});
+  on.agenda({items: [{text: 'Project review', due: new Date(Date.now() + 14e5).toISOString()}, {text: 'Apply for jobs', due: new Date(Date.now() + 9e7).toISOString(), repeat: 'weekdays'}]});
   let c = 30; setInterval(() => { c = Math.max(8, Math.min(80, c + Math.random() * 20 - 10)); on.stats({cpu: c, memory: 71, disk: 58, battery: 82, down: 2e5 + Math.random() * 9e5, up: 6e4}); }, 1000);
   setInterval(() => { if (state === 'listening' || state === 'speaking') on.level({source: state === 'speaking' ? 'voice' : 'mic', value: .2 + Math.random() * .6}); }, 60);
 } else {

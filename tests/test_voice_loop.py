@@ -181,3 +181,16 @@ def test_reminder_is_spoken_and_can_be_answered(speech, parts, tmp_path, monkeyp
     run(mic, parts, voice, brain, Named("sir"), r)
     assert "A reminder: call Mum." in voice.said and len(shown) == 1 and r.all() == []
     assert len(brain.asked) == 1 and "again in" in brain.asked[0].lower()
+
+
+def test_rehearsed_lines_are_reused():
+    voice = NeuralVoice("piper", 1.0)
+    voice.engine = "kokoro"  # rehearsal is only for the slower voices
+    voice.rehearse(["Yes, sir. I am here."])
+    for _ in range(200):
+        if len(voice._ready) == 2:
+            break
+        time.sleep(0.05)
+    voice._tts = None  # anything not rehearsed would now fail
+    clip, rate = voice.prepare("I am here.")
+    assert len(clip) > rate / 4 and abs(clip).max() <= 1

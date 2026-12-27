@@ -31,3 +31,8 @@ def test_every_line_is_clean_and_not_repeated_at_once():
             assert "{" not in b._pick(tuple(entry["say"]))
     a = [b.reply("wake up") for _ in range(20)]
     assert all(x != y for x, y in zip(a, a[1:]))
+
+
+def test_lines_are_ready_to_speak():
+    lines = Banter("sir").lines()
+    assert "For you, sir, always." in lines and not any("{" in s for s in lines)

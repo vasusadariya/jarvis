@@ -38,11 +38,16 @@ def build_brain(cfg):
     from .brain import Brain
     from .agenda import Calendar
     from .memory import Memory
+    from .protocols import Protocols
     from .reminders import Reminders
     from .tools import Toolbox
+    from .watch import Watch
+    calendar = Calendar(os.environ.get("GOOGLE_CALENDAR_ICS", ""))
     return Brain(config.usable_models(cfg), cfg["you"]["address"], cfg["brain"]["max_turns"],
                  tools=Toolbox(cfg["you"].get("city", ""), Memory(config.MEMORY), cfg["you"]["address"],
-                               Reminders(config.MEMORY), Calendar(os.environ.get("GOOGLE_CALENDAR_ICS", ""))))
+                               Reminders(config.MEMORY), calendar,
+                               Protocols(config.ROOT / "protocols.toml", config.MEMORY.with_name("protocols.json")),
+                               Watch(cfg["you"]["address"], calendar)))
 
 
 def memory_command(erase):
@@ -209,8 +214,11 @@ def main():
             brain = build_brain(cfg)
             if not a.no_hud and cfg.get("hud", {}).get("enabled", True):
                 open_display(cfg, brain)
+            watch = brain.tools.watch if cfg.get("watch", {}).get("enabled", True) else None
+            if watch:
+                watch.start()
             App(cfg, mic, wake, listener, stt, voice, brain, Banter(cfg["you"]["address"]),
-                reminders=brain.tools.reminders).run()
+                reminders=brain.tools.reminders, watch=watch).run()
         finally:
             bus.stop()
             mic.close()

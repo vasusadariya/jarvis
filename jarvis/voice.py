@@ -41,29 +41,80 @@ def sentences(chunks):
         yield buf.strip()
 
 
-class NeuralVoice:
-    """Piper or Kokoro, run locally."""
+def room(rate):
+    """The echo of a voice coming from good speakers in the walls: a few quiet reflections and a short tail."""
+    out = np.zeros(int(rate * 0.18))
+    for ms, loud in ((11, 0.16), (19, 0.11), (31, 0.08), (47, 0.05)):
+        out[int(rate * ms / 1000)] += loud
+    n = np.arange(len(out))
+    out += np.random.default_rng(7).normal(0, 1, len(out)) * np.exp(-n / (rate * 0.035)) * 0.006 * (n > rate * 0.01)
+    out[0] = 1
+    return out
 
-    def __init__(self, engine, speed):
+
+class NeuralVoice:
+    """A voice model run on this Mac."""
+
+    def __init__(self, engine, speed, speaker=None, effect=False):
         import sherpa_onnx as s
-        self.speed = speed
+
+        from .download import VOICES
+        folder, model = VOICES[engine]
+        d = MODELS / folder
+        self.speed, self.engine, self._room = speed, engine, {} if effect else None
+        self.speaker = speaker if speaker is not None else {"kokoro": 9, "supertonic": 9}.get(engine, 0)
         if engine == "kokoro":
-            d = MODELS / "kokoro-int8-en-v0_19"
-            self.speaker = 9  # bm_george, British male
             m = s.OfflineTtsModelConfig(num_threads=4, kokoro=s.OfflineTtsKokoroModelConfig(
-                model=str(d / "model.int8.onnx"), voices=str(d / "voices.bin"),
+                model=str(d / model), voices=str(d / "voices.bin"),
                 tokens=str(d / "tokens.txt"), data_dir=str(d / "espeak-ng-data")))
+        elif engine == "supertonic":
+            m = s.OfflineTtsModelConfig(num_threads=2, supertonic=s.OfflineTtsSupertonicModelConfig(
+                **{k: str(d / f"{k}.int8.onnx") for k in ("duration_predictor", "text_encoder", "vector_estimator", "vocoder")},
+                tts_json=str(d / "tts.json"), unicode_indexer=str(d / "unicode_indexer.bin"), voice_style=str(d / model)))
         else:
-            d = MODELS / "vits-piper-en_GB-alan-medium"
-            self.speaker = 0
             m = s.OfflineTtsModelConfig(num_threads=2, vits=s.OfflineTtsVitsModelConfig(
-                model=str(d / "en_GB-alan-medium.onnx"), tokens=str(d / "tokens.txt"),
-                data_dir=str(d / "espeak-ng-data")))
+                model=str(d / model), tokens=str(d / "tokens.txt"), data_dir=str(d / "espeak-ng-data")))
         self._tts = s.OfflineTts(s.OfflineTtsConfig(model=m))
+        self._lock = threading.Lock()
+        self._ready = {}  # sentences made in advance, as small whole numbers to save memory
+
+    def rehearse(self, lines):
+        """Make often used lines in the background, so that they play without a pause. Fast voices need no rehearsal."""
+        if self.engine not in ("supertonic", "kokoro"):
+            return
+
+        def work():
+            for line in lines:
+                for s in sentences([line]):
+                    s = speakable(s)
+                    if s not in self._ready:
+                        x, rate = self.prepare(s)
+                        self._ready[s] = ((x * 32767).astype(np.int16), rate)
+                        threading.Event().wait(0.1)  # let real speech go first
+        threading.Thread(target=work, daemon=True).start()
 
     def prepare(self, text):
-        a = self._tts.generate(text, sid=self.speaker, speed=self.speed)
-        return np.array(a.samples, dtype=np.float32), a.sample_rate
+        if text in self._ready:
+            x, rate = self._ready[text]
+            return x.astype(np.float32) / 32767, rate
+        with self._lock:
+            if self.engine == "supertonic":
+                import sherpa_onnx
+                g = sherpa_onnx.GenerationConfig()
+                g.sid, g.num_steps, g.speed = self.speaker, 6, self.speed
+                g.extra["lang"] = "en"
+                a = self._tts.generate(text, g)
+            else:
+                a = self._tts.generate(text, sid=self.speaker, speed=self.speed)
+        x = np.array(a.samples, dtype=np.float32)
+        if self._room is not None and len(x):
+            from scipy.signal import fftconvolve
+            if a.sample_rate not in self._room:
+                self._room[a.sample_rate] = room(a.sample_rate)
+            x = fftconvolve(x, self._room[a.sample_rate]).astype(np.float32)
+        if len(x):  # some voices are recorded far more quietly than others
+            x *= min(5.0, 0.8 / max(1e-4, float(np.abs(x).max())))
+        return x, a.sample_rate
 
     def play(self, clip, stop):
         import sounddevice as sd
@@ -107,7 +158,7 @@ class MacVoice:
 def make_voice(cfg):
     if cfg["engine"] == "mac":
         return MacVoice(cfg["speed"])
-    return NeuralVoice(cfg["engine"], cfg["speed"])
+    return NeuralVoice(cfg["engine"], cfg["speed"], cfg.get("speaker"), cfg.get("room", True))
 
 
 class Speech:

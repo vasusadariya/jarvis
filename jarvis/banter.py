@@ -27,9 +27,17 @@ class Banter:
     def _pick(self, options):
         fresh = [o for o in options if o != self._last.get(options)] or list(options)
         self._last[options] = choice = random.choice(fresh)
+        return self._fill(choice)
+
+    def _fill(self, line):
         hour = datetime.now().hour
         part = "morning" if 4 <= hour < 12 else "afternoon" if 12 <= hour < 17 else "evening"
-        return choice.replace("{address}", self.address).replace("{daypart}", part)
+        return line.replace("{address}", self.address).replace("{daypart}", part)
+
+    def lines(self):
+        """Everything he might say, the lines used most often first."""
+        entries = [self._data[k] for k in ("called", "thanks", "dismiss", "goodbye")] + self._data.get("line", [])
+        return [self._fill(s) for entry in entries for s in entry["say"]]
 
     def special(self, name):
         return self._pick(tuple(self._data[name]["say"]))

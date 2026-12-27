@@ -1,0 +1,14 @@
+# Routines you start by name: "Jarvis, work mode", "activate study mode", "initiate clean slate".
+# Each step is a tool and its settings. Make your own here, or just tell him:
+# "create a protocol called coding that opens VS Code and GitHub and sets the volume to 30".
+
+["work mode"]
+say = "Work mode, {address}. Try to look busy."
+steps = [["open_app", {name = "Visual Studio Code"}], ["open_website", {urls = ["github.com"]}], ["set_volume", {level = 30}]]
+
+["study mode"]
+say = "Study mode, {address}. I shall keep quiet for an hour."
+steps = [["open_app", {name = "Notes"}], ["set_volume", {level = 15}], ["stay_quiet", {minutes = 60}]]
+
+["clean slate"]
+steps = [["close_all_apps", {}]]

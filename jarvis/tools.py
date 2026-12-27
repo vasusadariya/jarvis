@@ -20,7 +20,8 @@ from .agenda import CalendarError, describe
 from .hud import bus
 from .mac import ToolError, run
 from .memory import SECRET, show
-from .reminders import REPEATS, next_time, spoken
+from .protocols import STEPS
+from .reminders import REPEATS, clock, next_time, spoken
 from .reminders import show as show_reminders
 
 APP_DIRS = [Path("/Applications"), Path("/Applications/Utilities"), Path("/System/Applications"),
@@ -37,7 +38,7 @@ ASK_FIRST = re.compile(r"chrome|safari|firefox|brave|\barc\b|edge|opera|vivaldi|
 RISKY = re.compile(r"\b(?:pay|buy|order|checkout|purchase|subscribe|unsubscribe|delete|remove|send|submit|confirm|transfer|accept|"
                    r"agree|authori[sz]e|allow|approve|publish|post|apply|install|download|log ?out|sign ?out|log ?in|sign ?in)\b", re.I)
 # Once a web page has been read, its text could be trying to give orders. These stay free; all else needs a yes.
-FREE_AFTER_READING = {"read_page", "click", "browser", "get_weather", "get_battery", "list_reminders", "recall", "look_at_screen",
+FREE_AFTER_READING = {"read_page", "click", "browser", "get_weather", "get_battery", "list_reminders", "recall", "look_at_screen", "stay_quiet",
                       "read_calendar", "close_app", "close_all_apps", "forget"}
 TERMINALS = {"Apple_Terminal": "Terminal", "iTerm.app": "iTerm", "vscode": "Visual Studio Code",
              "WarpTerminal": "Warp", "ghostty": "Ghostty"}
@@ -236,6 +237,19 @@ def fetch_weather(city=None, home=None):
     return p, w
 
 
+def show_weather(p, w):
+    """Bring the forecast to the front of the display."""
+    try:
+        c, d = w["current"], w["daily"]
+        bus.emit("focus", type="weather", seconds=11, title=p["name"], big=f"{round(c['temperature_2m'])}\u00b0",
+                 note=WEATHER.get(c["weather_code"], "").capitalize(),
+                 rows=[[f"{date.fromisoformat(day):%A}", WEATHER.get(d["weather_code"][i], ""),
+                        f"{round(d['temperature_2m_min'][i])}\u00b0 to {round(d['temperature_2m_max'][i])}\u00b0",
+                        f"{d['precipitation_probability_max'][i] or 0}% rain"] for i, day in enumerate(d["time"])])
+    except (KeyError, IndexError, TypeError):
+        pass
+
+
 def weather_sentence(city):
     """Today's weather in words, for the briefing."""
     p, w = fetch_weather(city)
@@ -251,6 +265,7 @@ def weather_sentence(city):
 
 def get_weather(city=None, home=None):
     p, w = fetch_weather(city, home)
+    show_weather(p, w)
     try:
         c, d = w["current"], w["daily"]
         lines = [f"{p['name']}, {p.get('admin1', '')}, {p.get('country', '')} now: {WEATHER.get(c['weather_code'], 'unknown')}, "
@@ -274,9 +289,9 @@ def text(description, **extra):
 
 
 class Toolbox:
-    def __init__(self, home_city="", memory=None, address="sir", reminders=None, calendar=None):
+    def __init__(self, home_city="", memory=None, address="sir", reminders=None, calendar=None, protocols=None, watch=None):
         self.memory, self.address, self.reminders = memory, address, reminders
-        self.calendar = calendar
+        self.calendar, self.protocols, self.watch = calendar, protocols, watch
         self.look = None  # (picture, question) waiting for the brain
         self.read = False  # a web page was read during this request
         self.aloud = None  # private text to speak as it is, without showing it to a model
@@ -326,6 +341,24 @@ class Toolbox:
             spec("get_weather", "Current weather and a three day forecast.",
                  city=text("Leave out for the user's home city")),
         ]
+        if watch:
+            self._tools["stay_quiet"] = self.stay_quiet
+            self.specs.append(spec("stay_quiet", "Stop speaking up unasked for a while, e.g. 'don't disturb me for an hour'. "
+                                   "Reminders the user set still sound.", ["minutes"],
+                                   minutes={"type": "number", "description": "0 to end the silence"}))
+        if protocols:
+            self._tools.update(run_protocol=self.run_protocol, save_protocol=self.save_protocol,
+                               delete_protocol=self.delete_protocol)
+            self.specs += [
+                spec("run_protocol", f"Run a saved routine by name. Known: {', '.join(protocols.all())}.", ["name"], name=text("Its name")),
+                spec("save_protocol", "Create or replace a routine the user describes. It does not run now.", ["name", "steps"],
+                     name=text("Short name, e.g. 'coding mode'"),
+                     steps={"type": "array", "description": "In order", "items": {"type": "object", "properties": {
+                         "tool": text("Which tool", enum=sorted(STEPS)),
+                         "settings": text("That tool's arguments as a JSON object, e.g. {\"name\": \"Notes\"}")},
+                         "required": ["tool", "settings"]}}),
+                spec("delete_protocol", "Delete a routine the user created.", ["name"], name=text("Its name")),
+            ]
         if calendar:
             self._tools.update(read_calendar=self.read_calendar, add_event=self.add_event)
             self.specs += [
@@ -424,6 +457,50 @@ class Toolbox:
             left = [r for r in results if not r.endswith("is closed.")]
             return " ".join(left) or "All closed."
         return self.ask(f"close {join(names)}", close)
+
+    # --- routines and silence ---
+
+    def stay_quiet(self, minutes):
+        minutes = max(0, min(24 * 60, float(minutes)))
+        self.watch.hush(minutes)
+        return f"staying quiet for {minutes:g} minutes" if minutes else "speaking up again when it matters"
+
+    def run_protocol(self, name):
+        found = self.protocols.find(name)
+        if not found:
+            raise ToolError(f"there is no protocol called '{name}'. Known: {', '.join(self.protocols.all())}")
+        name, plan = found
+        failed = []
+        for tool, settings in plan["steps"]:
+            if tool not in STEPS:
+                failed.append(f"{tool} is not allowed in a protocol")
+                continue
+            bus.emit("tool", name=tool)
+            out = self.call(tool, json.dumps(settings))
+            bus.emit("tool", name=tool, ok=not out.startswith("error"))
+            if out.startswith("error"):
+                failed.append(out[7:])
+        if failed:
+            return f"{name} is running, except: {'; '.join(failed)}"
+        return plan["say"].replace("{address}", self.address) if plan.get("say") else f"{name} is running"
+
+    def save_protocol(self, name, steps):
+        plan = []
+        for s in steps:
+            settings = json.loads(s["settings"] or "{}") if isinstance(s["settings"], str) else s["settings"]
+            if s["tool"] not in STEPS or s["tool"] not in self._tools:
+                raise ToolError(f"{s['tool']} cannot be part of a protocol")
+            inspect.signature(self._tools[s["tool"]]).bind(**settings)
+            plan.append([s["tool"], settings])
+        if not plan or not name.strip():
+            raise ToolError("a protocol needs a name and at least one step")
+        self.protocols.save(name.strip(), plan)
+        return f"saved the protocol '{name}' with {len(plan)} steps. The user can start it by saying its name"
+
+    def delete_protocol(self, name):
+        if not self.protocols.delete(name):
+            raise ToolError(f"the user has not created a protocol called '{name}'")
+        return f"deleted the protocol '{name}'"
 
     # --- browser, screen and display ---
 
@@ -545,7 +622,10 @@ class Toolbox:
             raise ToolError("no calendar is connected. The user must add GOOGLE_CALENDAR_ICS to the dot env file")
         first, days = date.fromisoformat(first_day[:10]), max(1, min(14, int(days)))
         try:
-            self.aloud = describe(self.calendar.events(first, days), first, days)
+            events = self.calendar.events(first, days)
+            self.aloud = describe(events, first, days)
+            bus.emit("focus", type="list", seconds=12, title="Calendar", rows=[
+                [f"{s:%a} " * (days > 1) + ("All day" if whole else clock(s)), title] for s, title, whole in events[:7]] or [["", "Nothing planned"]])
         except CalendarError as e:
             raise ToolError(str(e)) from None
         return "the events have been read aloud to the user. They are private, so you cannot see them"
@@ -585,6 +665,7 @@ class Toolbox:
         else:
             raise ToolError("ask when")
         self.reminders.add(message.strip().rstrip("."), due, repeat)
+        bus.emit("focus", type="list", seconds=6, title="Reminder set", rows=[[clock(due), message.strip().rstrip(".")]])
         return f"set: '{message}' {spoken(due)}{f', repeating {repeat}' if repeat else ''}"
 
     def list_reminders(self):

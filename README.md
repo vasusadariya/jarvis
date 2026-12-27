@@ -45,9 +45,14 @@ Double-click `start-jarvis.command` to start him. Add it to System Settings > Ge
 - Weather: "will it rain tomorrow?" (home city is set in `config.toml`)
 - Type: "type hello world in Notes", "write a reply saying I'll join at 5", "put Project review in the subject", "search this site for headphones". He writes and you press Send. He refuses password, code and card fields, and terminals.
 
+- Protocols: "work mode", "initiate clean slate", or make one: "create a protocol called coding that opens VS Code and GitHub". Defaults are in `protocols.toml`.
+- Speak up unasked: low battery, an event within ten minutes, full memory, very late or very long work. "Don't disturb me for an hour" stops it. On a Zoom call he sends a notification instead. Turn it off with `[watch]` and `enabled = false` in `config.toml`.
+
 He cannot delete your files, send messages or run terminal commands.
 
 ## Settings
+
+Voices: set `engine` under `[voice]` to `piper`, `miro`, `southern`, `supertonic` (with `speaker` 0 to 9), `kokoro` or `mac`, then run `python -m jarvis.download`. `room = false` removes the slight echo.
 
 Everything is in `config.toml`: voice, wake sensitivity, and the list of LLMs tried in order. Any OpenAI-compatible API works as a new `[[brain.models]]` entry. After changing `voice.engine` or `ears.whisper`, run `python -m jarvis.download` again.
 
@@ -62,6 +67,8 @@ In Google Calendar on a computer, open Settings, pick your calendar, choose Inte
 ## Display
 
 A window opens with him. Press `f` or double-click for full screen. "Hide your display" and "show your display" work too. `python -m jarvis --no-hud` runs without it, and opening `hud/index.html` directly plays a demo.
+
+Nothing on it is decoration. The outer dial is today as a 24 hour clock, with a pointer for now and a dot for each reminder. The next rings are battery and memory, the lit inner segments are processor load, and the rays are voices. Forecasts, calendars and warnings take over the middle when they matter, and warnings turn everything amber.
 
 ## Screen and browser permissions
 
@@ -80,7 +87,7 @@ Google uses free-tier Gemini content to improve its products. Do not tell him pa
 
 ## Files
 
-`ears.py` mic, wake word, speech-to-text | `reminders.py` reminders and timers | `agenda.py` calendar | `briefing.py` morning briefing | `screen.py` screen pictures | `chrome.py` tabs and pages | `keyboard.py` typing | `hud.py` and `hud/` display | `banter.py` quick lines | `brain.py` LLMs and fallback | `voice.py` text-to-speech | `tools.py` Mac actions | `memory.py` saved notes | `app.py` conversation loop
+`ears.py` mic, wake word, speech-to-text | `reminders.py` reminders and timers | `agenda.py` calendar | `briefing.py` morning briefing | `screen.py` screen pictures | `chrome.py` tabs and pages | `keyboard.py` typing | `watch.py` speaking up | `protocols.py` routines | `hud.py` and `hud/` display | `banter.py` quick lines | `brain.py` LLMs and fallback | `voice.py` text-to-speech | `tools.py` Mac actions | `memory.py` saved notes | `app.py` conversation loop
 
 Tests: `pip install pytest && python -m pytest`
 

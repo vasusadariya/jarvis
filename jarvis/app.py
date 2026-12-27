@@ -1,7 +1,10 @@
 """The conversation loop: wait for the wake word, listen, think, speak."""
+import queue
+import random
 import re
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime, timedelta
 
@@ -12,8 +15,16 @@ from .hud import bus
 from .reminders import spoken
 from .tools import notify
 from .voice import Speech
+from .watch import show_alert
 
 LONGEST_CALL = 15 * RATE  # longer speech is a conversation or a video, not a request
+
+# Said at once while slower work goes on, so there is never dead air.
+WORKING = {"look_at_screen": ["Let me see.", "Looking now."], "read_page": ["Reading it now.", "One moment, I am reading."],
+           "get_weather": ["Checking the forecast.", "One moment."], "search_in_browser": ["Searching now."],
+           "read_calendar": ["Consulting your calendar."], "run_protocol": ["Right away, {address}."],
+           None: ["One moment, {address}.", "Working on it.", "Just a moment.", "Let me think."]}
+PATIENCE = 1.6  # seconds of silence before he says so
 
 SLEEP = re.compile(r"(?:stop|cancel|never ?mind|forget it|go to sleep|that(?:'s| is| will be|'ll be) all|"
                    r"(?:no,? )?thank(?: you|s))(?:,? jarvis)?", re.I)
@@ -53,13 +64,52 @@ def safe_reply(brain, text):
         yield str(e)
 
 
+def with_company(brain, text, address, said, patience=PATIENCE):
+    """The brain's answer, with a short remark first if it is slow to come. Remarks are added to `said`."""
+    pieces, spoken = queue.Queue(), threading.Event()
+    brain.on_tool = lambda name: pieces.put((name, None)) if name in WORKING else None
+
+    def work():
+        try:
+            for p in safe_reply(brain, text):
+                pieces.put((None, p))
+        except Exception as e:
+            print(f"  [something went wrong: {type(e).__name__}: {e}]")
+            pieces.put((None, "Something went wrong there. The terminal has the details."))
+        finally:
+            pieces.put(None)
+
+    def remark(kind):
+        line = random.choice(WORKING[kind]).replace("{address}", address)
+        said.add(line)
+        spoken.set()
+        return line + " "
+    threading.Thread(target=work, daemon=True).start()
+    wait = patience
+    while True:
+        try:
+            item = pieces.get(timeout=None if spoken.is_set() else wait)
+        except queue.Empty:
+            yield remark(None)
+            continue
+        if item is None:
+            return
+        tool, piece = item
+        if tool:
+            if not spoken.is_set():
+                yield remark(tool)
+        elif piece:
+            spoken.set()
+            yield piece
+
+
 class App:
-    def __init__(self, cfg, mic, wake, listener, stt, voice, brain, banter, chime=chime, reminders=None):
+    def __init__(self, cfg, mic, wake, listener, stt, voice, brain, banter, chime=chime, reminders=None, watch=None):
         self.ears = cfg["ears"]
         self.address, self.city = cfg["you"]["address"], cfg["you"].get("city", "")
         self.mic, self.wake, self.listener, self.stt = mic, wake, listener, stt
         self.voice, self.brain, self.chime = voice, brain, chime
-        self.banter, self.reminders = banter, reminders
+        self.banter, self.reminders, self.watch = banter, reminders, watch
 
     def waiting(self):
         """True when Jarvis has asked a yes or no question."""
@@ -87,34 +137,58 @@ class App:
 
     def answer(self, text):
         bus.emit("state", value="thinking")
-        t0, first = time.time(), []
+        t0, first, remarks = time.time(), [], set()
 
         def timed():
-            for p in safe_reply(self.brain, text):
-                if not first:
+            for p in with_company(self.brain, text, self.address, remarks):
+                if not first and p.strip() not in remarks:
                     first.append(time.time() - t0)
                 yield p
 
         speech, interrupted = self.say(timed())
-        self.brain.remember(text, " ".join(speech.spoken))
+        if interrupted and hasattr(self.brain, "halt"):
+            self.brain.halt.set()
+        self.brain.remember(text, " ".join(s for s in speech.spoken if s not in remarks))
         if first:
             print(f"  [{getattr(self.brain, 'last', 'model')} began answering after {first[0]:.1f}s]")
         return interrupted
+
+    def routine(self, name):
+        """Run a named protocol straight away, with no AI model involved."""
+        tools = self.brain.tools
+        tools.read = False
+        out = tools.call("run_protocol", f'{{"name": "{name}"}}')
+        print(f"  [protocol {name}: {out}]")
+        if tools.pending:
+            return tools.question()
+        out = out.removeprefix("error: ")
+        return out[0].upper() + out[1:].rstrip(".") + "."
 
     def woken(self):
         self.chime()
         bus.emit("state", value="listening")
 
     def due(self):
-        return bool(self.reminders and self.reminders.ready())
+        return bool(self.reminders and self.reminders.ready()) or bool(self.watch and self.watch.ready())
 
     def announce(self):
-        """Speak the reminders that are due and take a reply, such as 'again in ten minutes'. Returns False to quit."""
-        said = announcement(self.reminders.take(), self.address)
+        """Speak what is due: reminders, or something he noticed. Then take a reply, such as 'again in ten minutes'.
+        Returns False to quit."""
+        noticed = self.watch.take() if self.watch else []
+        items = self.reminders.take() if self.reminders else []
+        said = " ".join([text for text, _ in noticed] + ([announcement(items, self.address)] if items else []))
+        if not said:
+            return True
+        for _, alert in noticed:
+            show_alert(alert)
+        if items:
+            bus.emit("focus", type="alert", seconds=9, title=items[0][1][:60], note="Reminder", calm=True)
         self.chime()
         notify(said)
         self.say([said])
-        self.brain.note_reminder(said)
+        # Calendar events stay out of the chat, because the chat goes to an AI model.
+        shareable = [t for t, alert in noticed if not (alert or {}).get("calm")]
+        self.brain.note_reminder(" ".join(shareable + ([announcement(items, self.address)] if items else [])) or "An event is about to begin.")
         wait_quiet(self.mic)
         text = self.hear(8)
         return self.conversation(text) if text else True
@@ -180,9 +254,13 @@ class App:
                 self.say([self.banter.special(closing_line(text))])
                 return True
             line = None if self.waiting() else self.banter.reply(text)
+            routine = None if line or self.waiting() or not getattr(self.brain.tools, "protocols", None) else \
+                self.brain.tools.protocols.called(text)
             if self.brain.tools and not self.waiting() and briefing.wanted(text):
                 opening = line or f"Your briefing, {self.address}."
                 interrupted = self.say(briefing.compose(self.brain.tools, opening, self.city))[1]
+            elif routine:
+                interrupted = self.say([self.routine(routine[0])])[1]
             else:
                 interrupted = self.say([line])[1] if line else self.answer(text)
             if interrupted:
@@ -197,6 +275,9 @@ class App:
 
     def run(self):
         self.say([self.banter.special("startup")])
+        if hasattr(self.voice, "rehearse"):
+            remarks = [s.replace("{address}", self.address) for lines in WORKING.values() for s in lines]
+            self.voice.rehearse(remarks + self.banter.lines())
         wait_quiet(self.mic)
         while True:
             print("\n(listening: say \"Jarvis\" and anything you like)")

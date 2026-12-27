@@ -9,6 +9,9 @@ SHERPA = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
 WAKE = "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1"
 VOICES = {
     "piper": ("vits-piper-en_GB-alan-medium", "en_GB-alan-medium.onnx"),
+    "miro": ("vits-piper-en_GB-miro-high", "en_GB-miro-high.onnx"),
+    "southern": ("vits-piper-en_GB-southern_english_male-medium", "en_GB-southern_english_male-medium.onnx"),
+    "supertonic": ("sherpa-onnx-supertonic-3-tts-int8-2026-05-11", "voice.bin"),
     "kokoro": ("kokoro-int8-en-v0_19", "model.int8.onnx"),
 }
 
