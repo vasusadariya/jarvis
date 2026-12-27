@@ -5,7 +5,7 @@ import tomllib
 
 # Only these may be part of a routine.
 STEPS = {"open_app", "close_app", "close_all_apps", "open_website", "search_in_browser", "set_volume", "stay_quiet", "display",
-         "set_reminder", "browser"}
+         "set_reminder", "browser", "open_project"}
 
 
 def key(name):

@@ -20,6 +20,7 @@ from .agenda import CalendarError, describe
 from .hud import bus
 from .mac import ToolError, run
 from .memory import SECRET, show
+from .projects import ago, describe as describe_project, web_address
 from .protocols import STEPS
 from .reminders import REPEATS, clock, next_time, spoken
 from .reminders import show as show_reminders
@@ -38,7 +39,7 @@ ASK_FIRST = re.compile(r"chrome|safari|firefox|brave|\barc\b|edge|opera|vivaldi|
 RISKY = re.compile(r"\b(?:pay|buy|order|checkout|purchase|subscribe|unsubscribe|delete|remove|send|submit|confirm|transfer|accept|"
                    r"agree|authori[sz]e|allow|approve|publish|post|apply|install|download|log ?out|sign ?out|log ?in|sign ?in)\b", re.I)
 # Once a web page has been read, its text could be trying to give orders. These stay free; all else needs a yes.
-FREE_AFTER_READING = {"read_page", "click", "browser", "get_weather", "get_battery", "list_reminders", "recall", "look_at_screen", "stay_quiet",
+FREE_AFTER_READING = {"read_page", "click", "browser", "get_weather", "get_battery", "list_reminders", "recall", "look_at_screen", "project_status", "list_projects", "stay_quiet",
                       "read_calendar", "close_app", "close_all_apps", "forget"}
 TERMINALS = {"Apple_Terminal": "Terminal", "iTerm.app": "iTerm", "vscode": "Visual Studio Code",
              "WarpTerminal": "Warp", "ghostty": "Ghostty"}
@@ -289,9 +290,9 @@ def text(description, **extra):
 
 
 class Toolbox:
-    def __init__(self, home_city="", memory=None, address="sir", reminders=None, calendar=None, protocols=None, watch=None):
+    def __init__(self, home_city="", memory=None, address="sir", reminders=None, calendar=None, protocols=None, watch=None, projects=None):
         self.memory, self.address, self.reminders = memory, address, reminders
-        self.calendar, self.protocols, self.watch = calendar, protocols, watch
+        self.calendar, self.protocols, self.watch, self.projects = calendar, protocols, watch, projects
         self.look = None  # (picture, question) waiting for the brain
         self.read = False  # a web page was read during this request
         self.aloud = None  # private text to speak as it is, without showing it to a model
@@ -341,6 +342,20 @@ class Toolbox:
             spec("get_weather", "Current weather and a three day forecast.",
                  city=text("Leave out for the user's home city")),
         ]
+        if projects:
+            self._tools.update(open_project=self.open_project, project_status=self.project_status, list_projects=self.list_projects,
+                               project_note=self.project_note, finish_project_note=self.finish_project_note)
+            name = text("Project name. Leave out for the current one")
+            self.specs += [
+                spec("open_project", "Open one of the user's code projects: its folder in the code editor and its GitHub page.", ["name"],
+                     name=text("Project name as the user says it")),
+                spec("project_status", "Where a project was left off: last commit, uncommitted work, notes and what is pending. "
+                     "Use it for 'where did I leave off', 'what's pending', 'how is my project'.", name=name),
+                spec("list_projects", "The user's code projects, the most recently worked on first."),
+                spec("project_note", "Save a note or a pending task for a project, when the user asks.", ["note"], note=text("The note, one full sentence"), name=name),
+                spec("finish_project_note", "Remove a project note that is done or wrong. Find its number with project_status first.", ["number"],
+                     number={"type": "integer", "description": "The note's number"}),
+            ]
         if watch:
             self._tools["stay_quiet"] = self.stay_quiet
             self.specs.append(spec("stay_quiet", "Stop speaking up unasked for a while, e.g. 'don't disturb me for an hour'. "
@@ -457,6 +472,58 @@ class Toolbox:
             left = [r for r in results if not r.endswith("is closed.")]
             return " ".join(left) or "All closed."
         return self.ask(f"close {join(names)}", close)
+
+    # --- projects ---
+
+    def _show_project(self, s):
+        rows = [["Last commit", f"{s['commit']} ({ago(s['when'])})" if s["commit"] else "None yet"],
+                ["Not committed", f"{s['unsaved']} files" if s["unsaved"] else "Nothing"]]
+        if s["unpushed"]:
+            rows.append(["Not pushed", f"{s['unpushed']} commits"])
+        rows += [["Note", text] for _, text, _, _ in s["notes"][-4:]]
+        bus.emit("focus", type="list", seconds=13, title=s["name"], rows=rows)
+
+    def open_project(self, name):
+        folder = self.projects.find(name)
+        editor = find_app("Visual Studio Code", installed_apps()) or find_app("Cursor", installed_apps())
+        run("open", *(["-a", editor] if editor else []), str(folder))
+        page = web_address(folder)
+        if page:
+            run("open", page)
+        self.projects.set_current(folder)
+        s = self.projects.status(folder)
+        self._show_project(s)
+        return (f"opened {folder.name} in {editor or 'Finder'}{' and its web page' if page else ''}. {describe_project(s)} "
+                "Say it is open and mention only the one or two things that matter most.")
+
+    def project_status(self, name=""):
+        folder = self.projects.find(name)
+        self.projects.set_current(folder)
+        s = self.projects.status(folder)
+        self._show_project(s)
+        return describe_project(s)
+
+    def list_projects(self):
+        found = self.projects.recent(12)
+        if not found:
+            raise ToolError("no projects were found on this Mac")
+        bus.emit("focus", type="list", seconds=11, title="Projects", rows=[[f.name, ago(t)] for f, t in found[:8]])
+        return "; ".join(f"{f.name}, last touched {ago(t)}" for f, t in found)
+
+    def project_note(self, note, name=""):
+        if not note.strip():
+            raise ToolError("ask what to note")
+        if SECRET.search(note):
+            raise ToolError("not saved. Passwords, PINs, keys and card numbers are never stored")
+        folder = self.projects.find(name)
+        self.projects.add_note(folder, note.strip().rstrip("."))
+        return f"noted for {folder.name}: {note.strip()}"
+
+    def finish_project_note(self, number):
+        gone = self.projects.finish(number)
+        if not gone:
+            raise ToolError(f"there is no project note number {number}. Use project_status to find it")
+        return f"removed the note: {gone}"
 
     # --- routines and silence ---
 

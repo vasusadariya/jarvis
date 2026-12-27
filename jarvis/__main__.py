@@ -38,6 +38,7 @@ def build_brain(cfg):
     from .brain import Brain
     from .agenda import Calendar
     from .memory import Memory
+    from .projects import Projects
     from .protocols import Protocols
     from .reminders import Reminders
     from .tools import Toolbox
@@ -47,18 +48,20 @@ def build_brain(cfg):
                  tools=Toolbox(cfg["you"].get("city", ""), Memory(config.MEMORY), cfg["you"]["address"],
                                Reminders(config.MEMORY), calendar,
                                Protocols(config.ROOT / "protocols.toml", config.MEMORY.with_name("protocols.json")),
-                               Watch(cfg["you"]["address"], calendar)))
+                               Watch(cfg["you"]["address"], calendar), Projects(config.MEMORY)))
 
 
 def memory_command(erase):
-    from . import reminders
+    from . import projects, reminders
     from .memory import Memory, show
-    m, r = Memory(config.MEMORY), reminders.Reminders(config.MEMORY)
+    m, r, p = Memory(config.MEMORY), reminders.Reminders(config.MEMORY), projects.Projects(config.MEMORY)
     print("Notes:\n" + (show(m.all()) or "none"))
     print("Reminders:\n" + (reminders.show(r.all()) or "none"))
-    if erase and (m.all() or r.all()):
+    print("Project notes:\n" + (projects.show(p.notes()) or "none"))
+    if erase and (m.all() or r.all() or p.notes()):
         if input("Delete all of this for good? Type yes: ").strip().lower() == "yes":
             r.clear()
+            p.clear()
             m.clear()
             print("Deleted.")
         else:
@@ -214,6 +217,7 @@ def main():
             brain = build_brain(cfg)
             if not a.no_hud and cfg.get("hud", {}).get("enabled", True):
                 open_display(cfg, brain)
+            brain.tools.projects.scan_soon()
             watch = brain.tools.watch if cfg.get("watch", {}).get("enabled", True) else None
             if watch:
                 watch.start()
