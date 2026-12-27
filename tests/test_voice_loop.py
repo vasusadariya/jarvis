@@ -194,3 +194,36 @@ def test_rehearsed_lines_are_reused():
     voice._tts = None  # anything not rehearsed would now fail
     clip, rate = voice.prepare("I am here.")
     assert len(clip) > rate / 4 and abs(clip).max() <= 1
+
+
+def test_research_is_announced_and_quitting_warns_once(speech, parts, tmp_path, monkeypatch):
+    from jarvis import app
+
+    class Tasks:
+        busy, results = [], [{"topic": "laptops", "spoken": "Buy the Acme.", "points": [["Best", "Acme"]], "ok": True}]
+
+        def ready(self):
+            return bool(self.results)
+
+        def take(self):
+            out, self.results = self.results, []
+            return out
+
+        def running(self):
+            return self.busy
+    monkeypatch.setattr(app, "notify", lambda t: None)
+    tasks, brain, voice = Tasks(), FakeBrain("x"), SilentVoice()
+    wake, listener, stt = parts
+    a = App(load(), FakeMic(speech("The match starts at seven.")), wake, listener, stt, voice, brain, Named("sir"), chime=lambda: None, tasks=tasks)
+    try:
+        a.run()
+    except Done:
+        pass
+    assert "Buy the Acme." in voice.said and "laptops" in brain.memory[0][1]
+    tasks.busy, voice = [("phones", 1, 5)], SilentVoice()
+    # The second goodbye comes only after he has finished speaking: words said over him are ignored on purpose.
+    mic, second = FakeMic(speech("Jarvis, goodbye.", gap=1.3)), speech("Goodbye.", gap=1.3)
+    monkeypatch.setattr(app, "wait_quiet", lambda m: m.inject(second) if "I am still researching phones, sir." in voice.said else None)
+    a = App(load(), mic, wake, listener, stt, voice, brain, Named("sir"), chime=lambda: None, tasks=tasks)
+    a.run()
+    assert "I am still researching phones, sir." in voice.said and voice.said[-1] == "<goodbye>"

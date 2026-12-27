@@ -71,6 +71,8 @@ li:first-child{border:0;padding-top:0}li span{display:block;font-size:13px;color
 body{transition:background .6s}
 .alert{--cyan:#ffb648;--ice:#fff1d9;--line:rgba(255,182,72,.35);--blue:#d9771c;background:radial-gradient(ellipse at 50% 46%,#3a2206 0,#1a0f05 38%,var(--ink) 78%)}
 .alert #card{text-align:center;background:linear-gradient(160deg,rgba(217,119,28,.24),rgba(26,15,5,.8))}.alert #card h3{font-size:clamp(38px,4.6vw,64px);line-height:1.05;color:var(--ice)}
+#tasks{font-size:15px;color:var(--soft);margin-top:4px}
+#tasks i{display:block;height:3px;width:220px;margin:5px auto 0;background:rgba(92,212,255,.18)}#tasks b{display:block;height:100%;background:var(--cyan);transition:width .8s}
 #count{font-size:16px;color:var(--cyan);margin-top:5px;font-variant-numeric:tabular-nums}
 @media(max-width:900px){#card{width:88vw}}
 @media(max-width:900px),(max-height:560px){.side{display:none}#talk{width:88vw}}
@@ -80,7 +82,7 @@ body{transition:background .6s}
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="mode"><div id="word" role="status"></div><div id="count"></div></div>
+<div id="mode"><div id="word" role="status"></div><div id="count"></div><div id="tasks"></div></div>
 <section class="side" id="left">
   <div class="panel" style="--i:0"><h2>This Mac</h2>
     <div class="row" id="cpu">Processor<div class="bar"><i></i></div><b>–</b></div>
@@ -242,7 +244,7 @@ const flow = []; function network(d) {
 }
 const deeds = {open_app: 'Opening an app', close_app: 'Closing an app', close_all_apps: 'Closing apps', open_website: 'Opening a website', search_in_browser: 'Searching the web', browser: 'Working the browser',
   read_page: 'Reading the page', click: 'Clicking', type_text: 'Typing', look_at_screen: 'Looking at your screen', get_weather: 'Checking the weather', get_battery: 'Checking the battery', set_volume: 'Changing the volume', set_reminder: 'Setting a reminder',
-  open_project: 'Opening a project', project_status: 'Checking a project', list_projects: 'Listing projects', project_note: 'Saving a project note', finish_project_note: 'Removing a project note', run_protocol: 'Running a protocol', save_protocol: 'Saving a protocol', delete_protocol: 'Deleting a protocol', stay_quiet: 'Keeping quiet',
+  open_project: 'Opening a project', project_status: 'Checking a project', list_projects: 'Listing projects', project_note: 'Saving a project note', finish_project_note: 'Removing a project note', look_up: 'Searching the web', research: 'Starting research', research_task: 'Checking the research', run_protocol: 'Running a protocol', save_protocol: 'Saving a protocol', delete_protocol: 'Deleting a protocol', stay_quiet: 'Keeping quiet',
   list_reminders: 'Checking reminders', cancel_reminder: 'Cancelling a reminder', read_calendar: 'Reading your calendar', add_event: 'Preparing an event', remember: 'Saving a note', recall: 'Checking notes', forget: 'Finding a note', display: 'Adjusting the display'};
 let deed; function log(m) {
   if (m.ok === undefined) { deed = document.createElement('div'); deed.textContent = deeds[m.name] || m.name; $('log').prepend(deed); while ($('log').children.length > 9) $('log').lastChild.remove(); }
@@ -274,6 +276,8 @@ const on = {
     network(m.down); $('down').textContent = 'Down ' + rate(m.down); $('up').textContent = 'Up ' + rate(m.up); },
   weather: m => { $('place').textContent = m.place; $('temp').textContent = m.temp + '°'; $('sky').textContent = `${m.sky[0].toUpperCase() + m.sky.slice(1)}, ${m.low}° to ${m.high}°`; },
   focus: m => card(m),
+  tasks: m => { const box = $('tasks'); box.replaceChildren(); const j = m.items[0]; if (!j) return; const more = m.items.length - 1, bar = document.createElement('i'), fill = document.createElement('b');
+    box.append(`Researching ${j.text.slice(0, 60)}${more ? `, and ${more} more waiting` : ''}`, bar); fill.style.width = (j.steps ? j.done / j.steps * 100 : 0) + '%'; bar.append(fill); },
   agenda: m => { const now = new Date().toDateString(); agenda = m.items.map(i => new Date(i.due)).filter(d => d.toDateString() === now); next = m.items[0] && {at: new Date(m.items[0].due), text: m.items[0].text}; $('agenda').replaceChildren(...(m.items.length ? m.items : [{text: 'None set'}]).map(i => { const li = document.createElement('li');
     if (i.due) { const s = document.createElement('span'), d = new Date(i.due), today = d.toDateString() === new Date().toDateString();
       s.textContent = (today ? '' : d.toLocaleDateString([], {weekday: 'short', day: 'numeric', month: 'short'}) + ', ') + d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) + (i.repeat ? ', ' + i.repeat : ''); li.append(s); }

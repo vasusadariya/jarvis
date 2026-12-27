@@ -6,7 +6,7 @@ from jarvis.ears import addressed
 
 @pytest.mark.parametrize("raw,for_him,text", [
     ("Wake up, Jarvis.", True, "Wake up."), ("Are you there, Jarvis?", True, "Are you there?"),
-    ("Hey Jarvis, open notes.", True, "open notes."), ("Jarvis.", True, ""), ("Hello Jarvis", True, "Hello"),
+    ("Hey Jarvis, open notes.", True, "open notes."), ("Jarvis.", True, ""), ("Bye, Jarvis.", True, "goodbye"), ("Hello Jarvis", True, "Hello"),
     ("Good morning, Jarvis. Will it rain?", True, "Good morning. Will it rain?"),
     ("Travis, close Chrome", True, "close Chrome"), ("I built Jarvis yesterday.", False, ""),
     ("This is Jarvis.", False, ""), ("Let me tell you about Jarvis.", False, ""), ("Open the door.", False, ""),

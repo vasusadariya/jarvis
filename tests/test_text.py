@@ -26,7 +26,9 @@ def test_clean():
 
 
 def test_commands():
-    assert command("Goodbye, Jarvis.") == "quit"
+    for said in ("Goodbye, Jarvis.", "Bye Goodbye", "Good bye bye.", "Okay, bye bye", "ok bye", "bye bye jarvis", "Shut down."):
+        assert command(said) == "quit", said
+    assert command("Say goodbye to my free time") is None and command("Good") is None
     assert command("Thank you.") == "sleep"
     assert command("Never mind") == "sleep"
     assert command("How do I stop a docker container?") is None

@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 from . import briefing
 from .brain import BrainError
 from .ears import RATE, addressed, clean, wait_quiet
+from . import research
 from .hud import bus
 from .reminders import spoken
 from .tools import notify
@@ -21,14 +22,14 @@ LONGEST_CALL = 15 * RATE  # longer speech is a conversation or a video, not a re
 
 # Said at once while slower work goes on, so there is never dead air.
 WORKING = {"look_at_screen": ["Let me see.", "Looking now."], "read_page": ["Reading it now.", "One moment, I am reading."],
-           "get_weather": ["Checking the forecast.", "One moment."], "search_in_browser": ["Searching now."],
+           "get_weather": ["Checking the forecast.", "One moment."], "search_in_browser": ["Searching now."], "look_up": ["Looking it up now.", "Let me check."],
            "read_calendar": ["Consulting your calendar."], "run_protocol": ["Right away, {address}."],
            None: ["One moment, {address}.", "Working on it.", "Just a moment.", "Let me think."]}
 PATIENCE = 1.6  # seconds of silence before he says so
 
 SLEEP = re.compile(r"(?:stop|cancel|never ?mind|forget it|go to sleep|that(?:'s| is| will be|'ll be) all|"
                    r"(?:no,? )?thank(?: you|s))(?:,? jarvis)?", re.I)
-QUIT = re.compile(r"(?:good ?bye|shut ?down|power off)(?:,? jarvis)?", re.I)
+QUIT = re.compile(r"(?:(?:(?:okay|ok|good|and)?[ ,.]*bye[ ,.!]*)+|shut ?down|power off)(?:,? jarvis)?", re.I)
 
 
 def command(text):
@@ -104,12 +105,14 @@ def with_company(brain, text, address, said, patience=PATIENCE):
 
 
 class App:
-    def __init__(self, cfg, mic, wake, listener, stt, voice, brain, banter, chime=chime, reminders=None, watch=None):
+    def __init__(self, cfg, mic, wake, listener, stt, voice, brain, banter, chime=chime, reminders=None, watch=None, tasks=None):
         self.ears = cfg["ears"]
         self.address, self.city = cfg["you"]["address"], cfg["you"].get("city", "")
         self.mic, self.wake, self.listener, self.stt = mic, wake, listener, stt
         self.voice, self.brain, self.chime = voice, brain, chime
         self.banter, self.reminders, self.watch = banter, reminders, watch
+        self.tasks = tasks  # background research
+        self.warned = False  # told that quitting would lose unfinished work
 
     def waiting(self):
         """True when Jarvis has asked a yes or no question."""
@@ -169,18 +172,24 @@ class App:
         bus.emit("state", value="listening")
 
     def due(self):
-        return bool(self.reminders and self.reminders.ready()) or bool(self.watch and self.watch.ready())
+        return bool(self.reminders and self.reminders.ready()) or bool(self.watch and self.watch.ready()) or \
+            bool(self.tasks and self.tasks.ready() and not (self.watch and self.watch.meeting))
 
     def announce(self):
         """Speak what is due: reminders, or something he noticed. Then take a reply, such as 'again in ten minutes'.
         Returns False to quit."""
         noticed = self.watch.take() if self.watch else []
         items = self.reminders.take() if self.reminders else []
-        said = " ".join([text for text, _ in noticed] + ([announcement(items, self.address)] if items else []))
+        finished = self.tasks.take() if self.tasks and not (self.watch and self.watch.meeting) else []
+        reports = [research.announce(r, self.address) for r in finished]
+        said = " ".join([text for text, _ in noticed] + reports + ([announcement(items, self.address)] if items else []))
         if not said:
             return True
         for _, alert in noticed:
             show_alert(alert)
+        for r in finished:
+            if r["points"]:
+                bus.emit("focus", type="list", seconds=20, title=(r["topic"][0].upper() + r["topic"][1:])[:70], rows=r["points"])
         if items:
             bus.emit("focus", type="alert", seconds=9, title=items[0][1][:60], note="Reminder", calm=True)
         self.chime()
@@ -188,7 +197,7 @@ class App:
         self.say([said])
         # Calendar events stay out of the chat, because the chat goes to an AI model.
         shareable = [t for t, alert in noticed if not (alert or {}).get("calm")]
-        self.brain.note_reminder(" ".join(shareable + ([announcement(items, self.address)] if items else [])) or "An event is about to begin.")
+        self.brain.note_reminder(" ".join(shareable + reports + ([announcement(items, self.address)] if items else [])) or "An event is about to begin.")
         wait_quiet(self.mic)
         text = self.hear(8)
         return self.conversation(text) if text else True
@@ -245,6 +254,12 @@ class App:
             print(f"You:    {text}")
             bus.emit("user", text=text)
             cmd = command(text)
+            if cmd == "quit" and self.tasks and self.tasks.running() and not self.warned:
+                self.warned = True
+                self.say([f"I am still researching {self.tasks.running()[0][0]}, {self.address}. Say goodbye again to leave it unfinished."])
+                wait_quiet(self.mic)
+                text = self.hear(8)
+                continue
             if cmd == "quit":
                 self.say([self.banter.special("goodbye")])
                 return False

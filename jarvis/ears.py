@@ -14,7 +14,7 @@ LEAD_IN = int(0.3 * RATE)  # audio kept from just before speech was detected
 NOISE = {"the", "a", "you", "uh", "um", "hmm", "oh", "so", "and", "i", "bye"}  # what Whisper invents from noise
 
 # How Whisper tends to spell "Jarvis"
-NAME = r"(?:jarvis|jarviss|jarvish|jarves|jarvas|jarvice|jarvi|jarbis|jervis|javis|garvis|charvis|travis)"
+NAME = r"(?:jarvis|jarviss|jarvish|jarves|jarvas|jarvice|jarvi|jarbis|jervis|javis|jovis|jarvus|jarvies|jarvin|jarvins|garvis|charvis|travis)"
 # "I built Jarvis" talks about him, not to him.
 _MENTION = re.compile(rf"\b(?:is|was|about|of|named|called|the|this|that|my|your|a|an|with|like|built|made|build|to|and|from|for|using|use)\s+{NAME}\W*$", re.I)
 _FIRST = re.compile(rf"^\W*(?:(?:hey|hi|hello|okay|ok|yo|oh|so|um|now|please|wake up|good (?:morning|afternoon|evening|night))\W+){{0,2}}{NAME}\b(?!'s)", re.I)
@@ -29,6 +29,8 @@ def addressed(raw):
     text = re.sub(rf"[\s,]*\b{NAME}\b[\s,]*(?=[.!?]|$)", "", raw, flags=re.I)  # "wake up, Jarvis." -> "wake up."
     text = re.sub(rf"\b{NAME}\b[\s,]*", "", text, flags=re.I)
     text = re.sub(r"^\W*(?:hey|okay|ok)\b\W*", "", text, flags=re.I)
+    if re.fullmatch(r"\W*bye\W*", text, re.I):
+        return True, "goodbye"  # alone it counts as noise, but not next to his name
     return True, clean(text)
 
 

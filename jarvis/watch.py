@@ -60,6 +60,7 @@ class Watch:
         self._since = now()   # start of the present stretch of work
         self._full = 0        # checks in a row with memory full
         self._queue = []
+        self.meeting = False  # in a Zoom call
 
     # --- used by the voice loop ---
 
@@ -135,6 +136,7 @@ class Watch:
             time.sleep(15)
             try:
                 r = readings()
+                self.meeting = r["meeting"]
                 found = self.check(r)
                 if r["meeting"]:  # never talk over a call
                     from .tools import notify

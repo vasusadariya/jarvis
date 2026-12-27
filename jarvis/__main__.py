@@ -41,27 +41,34 @@ def build_brain(cfg):
     from .projects import Projects
     from .protocols import Protocols
     from .reminders import Reminders
+    from .research import Research, Web, Writer
     from .tools import Toolbox
     from .watch import Watch
+    models = config.usable_models(cfg)
+    web = Web(os.environ.get("GROQ_API_KEY", ""), os.environ.get("TAVILY_API_KEY", ""))
+    research = Research(web, Writer(models), config.REPORTS, cfg["you"].get("city", ""), cfg["you"]["address"])
     calendar = Calendar(os.environ.get("GOOGLE_CALENDAR_ICS", ""))
-    return Brain(config.usable_models(cfg), cfg["you"]["address"], cfg["brain"]["max_turns"],
+    return Brain(models, cfg["you"]["address"], cfg["brain"]["max_turns"],
                  tools=Toolbox(cfg["you"].get("city", ""), Memory(config.MEMORY), cfg["you"]["address"],
                                Reminders(config.MEMORY), calendar,
                                Protocols(config.ROOT / "protocols.toml", config.MEMORY.with_name("protocols.json")),
-                               Watch(cfg["you"]["address"], calendar), Projects(config.MEMORY)))
+                               Watch(cfg["you"]["address"], calendar), Projects(config.MEMORY), research))
 
 
 def memory_command(erase):
-    from . import projects, reminders
+    from . import projects, reminders, research
     from .memory import Memory, show
     m, r, p = Memory(config.MEMORY), reminders.Reminders(config.MEMORY), projects.Projects(config.MEMORY)
     print("Notes:\n" + (show(m.all()) or "none"))
     print("Reminders:\n" + (reminders.show(r.all()) or "none"))
     print("Project notes:\n" + (projects.show(p.notes()) or "none"))
-    if erase and (m.all() or r.all() or p.notes()):
+    library = research.Research(None, None, config.REPORTS)
+    print("Research reports:\n" + ("\n".join(f"{when[:10]}: {topic}" for topic, when, _ in library.reports()) or "none"))
+    if erase and (library.reports() or m.all() or r.all() or p.notes()):
         if input("Delete all of this for good? Type yes: ").strip().lower() == "yes":
             r.clear()
             p.clear()
+            library.clear()
             m.clear()
             print("Deleted.")
         else:
@@ -158,6 +165,14 @@ def check(cfg):
         from .tools import get_weather
         return get_weather(cfg["you"].get("city"))
 
+    def web_search():
+        from .research import Limited, Web
+        try:
+            text, urls = Web(os.environ.get("GROQ_API_KEY", ""), os.environ.get("TAVILY_API_KEY", "")).search("What is today's top news in India?", brief=True)
+        except Limited:
+            raise RuntimeError("the free limit is used up for now, try again in a minute") from None
+        return f"{' '.join(text.split())[:90]}... ({len(urls)} sources)"
+
     def calendar():
         from datetime import date
 
@@ -172,6 +187,10 @@ def check(cfg):
     for m in models:
         step(f"brain, {m['name']}", lambda m=m: brain_ok(m))
     step("weather", weather)
+    if os.environ.get("GROQ_API_KEY", "").strip() or os.environ.get("TAVILY_API_KEY", "").strip():
+        step("web search", web_search)
+    else:
+        print("SKIP  web search: no GROQ_API_KEY or TAVILY_API_KEY in .env")
     if os.environ.get("GOOGLE_CALENDAR_ICS", "").strip():
         step("calendar", calendar)
     else:
@@ -222,7 +241,7 @@ def main():
             if watch:
                 watch.start()
             App(cfg, mic, wake, listener, stt, voice, brain, Banter(cfg["you"]["address"]),
-                reminders=brain.tools.reminders, watch=watch).run()
+                reminders=brain.tools.reminders, watch=watch, tasks=brain.tools.research).run()
         finally:
             bus.stop()
             mic.close()

@@ -77,6 +77,7 @@ def test_events_once_and_never_in_the_chat(monkeypatch):
     class Fake(app.App):
         def __init__(self):
             self.watch, self.reminders, self.address, self.mic = w, None, "sir", None
+            self.tasks = None
             self.chime = lambda: None
             self.brain = type("B", (), {"note_reminder": lambda s, t: noted.append(t)})()
 

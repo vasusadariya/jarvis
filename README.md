@@ -45,6 +45,8 @@ Double-click `start-jarvis.command` to start him. Add it to System Settings > Ge
 - Weather: "will it rain tomorrow?" (home city is set in `config.toml`)
 - Type: "type hello world in Notes", "write a reply saying I'll join at 5", "put Project review in the subject", "search this site for headphones". He writes and you press Send. He refuses password, code and card fields, and terminals.
 
+- Look things up: "who won the match last night?", "what is the price of gold today?"
+- Research in the background: "research the best laptops under 60,000 and tell me when you're done", "how is the research going?", "open the report". He plans several searches, reads the results and speaks up when he has an answer. Reports are saved in `data/reports`, which git ignores. It uses the web search built into Groq, or Tavily if `TAVILY_API_KEY` is set.
 - Projects: "open my JobRadar project", "where did I leave off?", "note that the login page needs testing", "what's pending?", "list my projects". He finds git projects in your home folder, up to four folders deep, and only reads them. Project names, branch names, commit messages and notes go to the LLM; file names and code do not.
 - Protocols: "work mode", "initiate clean slate", or make one: "create a protocol called coding that opens VS Code and GitHub". Defaults are in `protocols.toml`.
 - Speak up unasked: low battery, an event within ten minutes, full memory, very late or very long work. "Don't disturb me for an hour" stops it. On a Zoom call he sends a notification instead. Turn it off with `[watch]` and `enabled = false` in `config.toml`.
@@ -88,7 +90,7 @@ Google uses free-tier Gemini content to improve its products. Do not tell him pa
 
 ## Files
 
-`ears.py` mic, wake word, speech-to-text | `reminders.py` reminders and timers | `agenda.py` calendar | `briefing.py` morning briefing | `screen.py` screen pictures | `chrome.py` tabs and pages | `keyboard.py` typing | `watch.py` speaking up | `protocols.py` routines | `projects.py` code projects | `hud.py` and `hud/` display | `banter.py` quick lines | `brain.py` LLMs and fallback | `voice.py` text-to-speech | `tools.py` Mac actions | `memory.py` saved notes | `app.py` conversation loop
+`ears.py` mic, wake word, speech-to-text | `reminders.py` reminders and timers | `agenda.py` calendar | `briefing.py` morning briefing | `screen.py` screen pictures | `chrome.py` tabs and pages | `keyboard.py` typing | `watch.py` speaking up | `protocols.py` routines | `projects.py` code projects | `research.py` web search and research | `hud.py` and `hud/` display | `banter.py` quick lines | `brain.py` LLMs and fallback | `voice.py` text-to-speech | `tools.py` Mac actions | `memory.py` saved notes | `app.py` conversation loop
 
 Tests: `pip install pytest && python -m pytest`
 

@@ -32,7 +32,7 @@ class Bus:
     def emit(self, kind, **data):
         if not self._server:
             return
-        if kind in ("state", "stats", "agenda", "weather"):
+        if kind in ("state", "stats", "agenda", "weather", "tasks"):
             self._latest[kind] = data
         line = json.dumps({"kind": kind, **data})
         with self._lock:
